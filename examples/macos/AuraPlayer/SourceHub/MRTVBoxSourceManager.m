@@ -263,6 +263,26 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
+- (void)removeActiveSubscriptionURL:(NSString *)url
+{
+    NSString *trimmed = [url stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return;
+    NSMutableArray<NSString *> *urls = [self.activeSubscriptionURLs mutableCopy];
+    [urls removeObject:trimmed];
+    [self setActiveSubscriptionURLs:urls];
+    if (urls.count == 0) {
+        self.currentConfig = nil;
+        self.currentSite = nil;
+    }
+}
+
+- (void)clearActiveSubscriptions
+{
+    [self setActiveSubscriptionURLs:@[]];
+    self.currentConfig = nil;
+    self.currentSite = nil;
+}
+
 - (void)removeSubscriptionWithURL:(NSString *)url
 {
     NSMutableArray *list = [self.savedSubscriptions mutableCopy];

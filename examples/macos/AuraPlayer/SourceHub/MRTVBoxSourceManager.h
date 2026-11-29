@@ -36,6 +36,8 @@ typedef void (^MRTVBoxImageCompletion)(NSImage * _Nullable image);
 /// Subscription persistence
 - (void)saveSubscriptionWithName:(NSString *)name url:(NSString *)url;
 - (void)removeSubscriptionWithURL:(NSString *)url;
+- (void)removeActiveSubscriptionURL:(NSString *)url;
+- (void)clearActiveSubscriptions;
 
 /// Load single-repo or multi-repo TVBox JSON (or direct MacCMS API URL) from HTTP(S) or local file path.
 - (void)loadConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion;
