@@ -115,6 +115,11 @@ static const CGFloat kSettingsCardInsetH = 12.0;
         : [NSColor clearColor].CGColor;
 }
 
+- (NSView *)hitTest:(NSPoint)point
+{
+    return NSPointInRect(point, self.frame) ? self : nil;
+}
+
 @end
 
 static NSButton *MRCreateSwitch(void) {
@@ -264,17 +269,17 @@ static NSButton *MRCreateSwitch(void) {
         [self.bottomTabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.bottomTabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.bottomTabBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.bottomTabBar.heightAnchor constraintEqualToConstant:58],
+        [self.bottomTabBar.heightAnchor constraintEqualToConstant:68],
 
         [bottomBorder.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor],
         [bottomBorder.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor],
         [bottomBorder.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor],
         [bottomBorder.heightAnchor constraintEqualToConstant:0.5],
 
-        [tabsStack.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor constant:2],
-        [tabsStack.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor constant:6],
-        [tabsStack.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor constant:-6],
-        [tabsStack.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.bottomAnchor constant:-4]
+        [tabsStack.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor constant:6],
+        [tabsStack.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor constant:8],
+        [tabsStack.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor constant:-8],
+        [tabsStack.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.bottomAnchor constant:-12]
     ]];
 
     // 5. Instantiate Track Popup Buttons
