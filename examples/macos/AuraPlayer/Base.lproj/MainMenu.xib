@@ -79,7 +79,7 @@
                                     <action selector="openInputURLViewController:" target="-1" id="Mh5-vU-6sY"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="影视仓 / JSON 源…" keyEquivalent="j" id="AuR-Sh-Jb1">
+                            <menuItem title="影视库 / JSON 源…" keyEquivalent="j" id="AuR-Sh-Jb1">
                                 <connections>
                                     <action selector="openSourceHub:" target="Voe-Tx-rLC" id="AuR-Sh-Ac1"/>
                                 </connections>

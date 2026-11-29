@@ -216,7 +216,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     titleLb.selectable = NO;
     titleLb.stringValue = @"播放列表";
     titleLb.font = [NSFont systemFontOfSize:15 weight:NSFontWeightBold];
-    titleLb.textColor = [NSColor colorWithWhite:0.65 alpha:1.0];
+    titleLb.textColor = [NSColor whiteColor];
     [headerContent addSubview:titleLb];
     
     _countLb = [[NSTextField alloc] init];
@@ -322,7 +322,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
         [_scrollView.topAnchor constraintEqualToAnchor:_headerView.bottomAnchor],
         [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
     ]];
     
     // 4. Empty State View
@@ -368,7 +368,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     
     [NSLayoutConstraint activateConstraints:@[
         [_emptyStateView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_emptyStateView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:20],
+        [_emptyStateView.centerYAnchor constraintEqualToAnchor:_scrollView.centerYAnchor],
         [_emptyStateView.widthAnchor constraintEqualToConstant:240],
         
         [emptyIconLb.topAnchor constraintEqualToAnchor:_emptyStateView.topAnchor],

@@ -66,6 +66,8 @@ static NSString *MRFormatPlayedTime(double currentPosition, double duration) {
     return [NSString stringWithFormat:@"%d:%02d / %d:%02d", posM, posS, durM, durS];
 }
 
+static const CGFloat MRPlaybackControlsHeight = 70;
+
 @class MRVolumeHoverPillView;
 
 @interface MRRootViewController ()<MRDragViewDelegate,MRTrackingViewDelegate,NSMenuDelegate,FSVideoRenderingDelegate>
@@ -465,13 +467,13 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     self.playerCtrlPanel = [[NSView alloc] init];
     self.playerCtrlPanel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.playerContainer addSubview:self.playerCtrlPanel];
+    [self.view addSubview:self.playerCtrlPanel positioned:NSWindowAbove relativeTo:self.siderBarContainer];
     
     [NSLayoutConstraint activateConstraints:@[
         [self.playerCtrlPanel.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
-        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
+        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.playerCtrlPanel.bottomAnchor constraintEqualToAnchor:self.playerContainer.bottomAnchor],
-        [self.playerCtrlPanel.heightAnchor constraintEqualToConstant:70]
+        [self.playerCtrlPanel.heightAnchor constraintEqualToConstant:MRPlaybackControlsHeight]
     ]];
     
     self.seekCostLb = [NSTextField labelWithString:@""];
@@ -532,11 +534,11 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     MRHoverColorButton *sourceHubBtn = [[MRHoverColorButton alloc] init];
     if (@available(macOS 11.0, *)) {
-        sourceHubBtn.image = [NSImage imageWithSystemSymbolName:@"tv" accessibilityDescription:@"影视仓"];
+        sourceHubBtn.image = [NSImage imageWithSystemSymbolName:@"tv" accessibilityDescription:@"影视库"];
     } else {
         sourceHubBtn.image = [NSImage imageNamed:NSImageNameNetwork];
     }
-    sourceHubBtn.toolTip = @"影视仓 / JSON 源";
+    sourceHubBtn.toolTip = @"影视库 / JSON 源";
     [sourceHubBtn.widthAnchor constraintEqualToConstant:20].active = YES;
     [sourceHubBtn.heightAnchor constraintEqualToConstant:20].active = YES;
     sourceHubBtn.target = self;
@@ -655,7 +657,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.hoverTimePill.hidden = YES;
     }];
     
-    [self.playerContainer addSubview:self.volumePillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
+    [self.view addSubview:self.volumePillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
     self.volumePillView.alphaValue = self.playerCtrlPanel.alphaValue;
     
     [NSLayoutConstraint activateConstraints:@[
@@ -721,7 +723,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [leftControlStack addArrangedSubview:pipPill];
     
     self.leftScreenshotPillView = leftControlStack;
-    [self.playerContainer addSubview:self.leftScreenshotPillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
+    [self.view addSubview:self.leftScreenshotPillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
     self.leftScreenshotPillView.alphaValue = self.playerCtrlPanel.alphaValue;
     
     [NSLayoutConstraint activateConstraints:@[
@@ -1116,7 +1118,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                                                     styleMask:mask
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
-        win.title = @"Aura 影视仓";
+        win.title = @"Aura 影视库";
         win.minSize = NSMakeSize(760, 520);
         win.releasedWhenClosed = NO;
         if (@available(macOS 10.14, *)) {
@@ -1150,6 +1152,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     panel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.siderBarContainer addSubview:panel];
     self.siderBarWidthConstraint.constant = 320;
+    panel.additionalSafeAreaInsets = NSEdgeInsetsMake(0, 0, MRPlaybackControlsHeight, 0);
     [NSLayoutConstraint activateConstraints:@[
         [panel.leadingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
         [panel.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.trailingAnchor],
@@ -1790,7 +1793,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         // Setup videoAux in container
         videoAux.frame = self.playerContainer.bounds;
         videoAux.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [self.playerContainer addSubview:videoAux positioned:NSWindowBelow relativeTo:self.playerCtrlPanel];
+        [self.playerContainer addSubview:videoAux positioned:NSWindowBelow relativeTo:nil];
         
         // Setup main render view inside videoAux
         NSView<FSVideoRenderingProtocol> *playerView = render1;
@@ -1840,7 +1843,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         playerView.frame = self.playerContainer.bounds;
         playerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         playerView.allowHDRDirectDisplay = [MRCocoaBindingUserDefault open_hdr];
-        [self.playerContainer addSubview:playerView positioned:NSWindowBelow relativeTo:self.playerCtrlPanel];
+        [self.playerContainer addSubview:playerView positioned:NSWindowBelow relativeTo:nil];
         [playerView setDisplayDelegate:self];
         playerView.autoTransparentBackgroundColor = YES;
     }

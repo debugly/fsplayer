@@ -265,7 +265,7 @@ static NSButton *MRCreateSwitch(void) {
         [self.scrollView.topAnchor constraintEqualToAnchor:self.tabBar.bottomAnchor],
         [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
 
         [self.tabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],

@@ -73,7 +73,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
-        self.title = @"Aura 影视仓";
+        self.title = @"Aura 影视库";
         _categories = @[];
         _vodItems = @[];
         _categoryButtons = [NSMutableArray array];
@@ -118,7 +118,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     topBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.09].CGColor;
     [topBar addSubview:topBorder];
 
-    NSTextField *brandLabel = [NSTextField labelWithString:@"影视仓"];
+    NSTextField *brandLabel = [NSTextField labelWithString:@"影视库"];
     brandLabel.translatesAutoresizingMaskIntoConstraints = NO;
     brandLabel.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
     brandLabel.textColor = [NSColor whiteColor];
@@ -153,8 +153,10 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.searchField.focusRingType = NSFocusRingTypeNone;
     self.searchField.translatesAutoresizingMaskIntoConstraints = NO;
     self.searchField.placeholderString = @"搜索影片名…";
-    self.searchField.controlSize = NSControlSizeSmall;
-    NSLayoutConstraint *searchWidth = [self.searchField.widthAnchor constraintEqualToConstant:190];
+    self.searchField.controlSize = NSControlSizeLarge;
+    self.searchField.font = [NSFont systemFontOfSize:14];
+    self.searchField.bezelStyle = NSTextFieldRoundedBezel;
+    NSLayoutConstraint *searchWidth = [self.searchField.widthAnchor constraintEqualToConstant:220];
     searchWidth.priority = NSLayoutPriorityDefaultHigh;
     searchWidth.active = YES;
     self.searchField.delegate = self;
@@ -274,7 +276,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.emptyTitleLabel.alignment = NSTextAlignmentCenter;
     [self.emptyStateView addSubview:self.emptyTitleLabel];
 
-    self.emptySubLabel = [NSTextField wrappingLabelWithString:@"支持 TVBox 单仓 JSON、影视仓多仓 JSON（urls）、苹果 CMS JSON 接口及本地 .json 文件"];
+    self.emptySubLabel = [NSTextField wrappingLabelWithString:@"支持 TVBox 单仓 JSON、多仓 JSON（urls）、苹果 CMS JSON 接口及本地 .json 文件"];
     self.emptySubLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.emptySubLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
     self.emptySubLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.55];
@@ -374,7 +376,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         [self.searchField.trailingAnchor constraintEqualToAnchor:self.liveButton.leadingAnchor constant:-10],
         [self.searchField.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
         [self.searchField.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.repoPopUp.trailingAnchor constant:8],
-        [self.searchField.widthAnchor constraintLessThanOrEqualToConstant:190],
+        [self.searchField.heightAnchor constraintEqualToConstant:32],
+        [self.searchField.widthAnchor constraintLessThanOrEqualToConstant:220],
         [self.searchField.widthAnchor constraintGreaterThanOrEqualToConstant:120],
 
         // Category bar
@@ -800,7 +803,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 - (void)onConfigSourceClicked:(id)sender
 {
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"配置 TVBox / 影视仓 JSON 源";
+    alert.messageText = @"配置影视库 JSON 源";
     alert.informativeText = @"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites 或苹果 CMS JSON API），或从本地导入 .json 文件：";
     [alert addButtonWithTitle:@"确定并加载"];
     [alert addButtonWithTitle:@"选择本地 JSON…"];
