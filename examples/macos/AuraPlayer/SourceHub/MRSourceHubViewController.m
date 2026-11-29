@@ -11,7 +11,7 @@
 #import "MRTVBoxSourceManager.h"
 #import "MRSourceHubPosterItem.h"
 #import "MRSourceHubDetailViewController.h"
-#import "MRTextField.h"
+#import "MRSourceHubConfigSheetViewController.h"
 #import <objc/runtime.h>
 
 static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHubPosterItem";
@@ -425,7 +425,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [bottomBar addSubview:self.statusLabel];
 
-    self.prevPageBtn = [NSButton buttonWithTitle:@"上一页" target:self action:@selector(onPrevPage:)];
+    self.prevPageBtn = [NSButton buttonWithTitle:@"<" target:self action:@selector(onPrevPage:)];
+    self.prevPageBtn.toolTip = @"上一页";
     self.prevPageBtn.focusRingType = NSFocusRingTypeNone;
     self.prevPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.prevPageBtn.bezelStyle = NSBezelStyleRounded;
@@ -440,7 +441,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.pageLabel.alignment = NSTextAlignmentCenter;
     [bottomBar addSubview:self.pageLabel];
 
-    self.nextPageBtn = [NSButton buttonWithTitle:@"下一页" target:self action:@selector(onNextPage:)];
+    self.nextPageBtn = [NSButton buttonWithTitle:@">" target:self action:@selector(onNextPage:)];
+    self.nextPageBtn.toolTip = @"下一页";
     self.nextPageBtn.focusRingType = NSFocusRingTypeNone;
     self.nextPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.nextPageBtn.bezelStyle = NSBezelStyleRounded;
@@ -832,6 +834,10 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     }
     [self.categoryButtons removeAllObjects];
 
+    if (self.categories.count == 0 && self.vodItems.count == 0) {
+        return;
+    }
+
     NSMutableArray<NSDictionary *> *tabs = [NSMutableArray arrayWithObject:@{@"id": @"", @"name": @"推荐"}];
     for (MRTVBoxCategory *c in self.categories) {
         [tabs addObject:@{@"id": c.typeId, @"name": c.typeName}];
@@ -974,88 +980,65 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     }
 }
 
-- (void)onHistoryPopUpChanged:(NSPopUpButton *)sender
+- (void)resetToEmptySourceState
 {
-    NSTextField *urlField = objc_getAssociatedObject(sender, "target_url_field");
-    NSString *histURL = sender.selectedItem.representedObject;
-    if (urlField && histURL.length > 0) {
-        urlField.stringValue = histURL;
-    }
+    self.currentMultiRepos = @[];
+    self.repoPopUp.hidden = YES;
+    [self.repoPopUp removeAllItems];
+    [self.sitePopUp removeAllItems];
+    [self.sitePopUp addItemWithTitle:@"无可用站点"];
+    self.liveButton.enabled = NO;
+    self.liveButton.alphaValue = 0.45;
+    [self clearDisplayedContent];
+    self.statusLabel.stringValue = @"就绪";
+    self.emptyTitleLabel.stringValue = @"尚未导入 JSON 影视源";
+    self.emptySubLabel.stringValue = @"支持 TVBox 单仓 JSON、多仓 JSON（urls）、苹果 CMS JSON 接口及本地 .json 文件";
+    self.emptyStateView.hidden = NO;
 }
 
 - (void)onConfigSourceClicked:(id)sender
 {
-    NSArray<NSString *> *activeURLs = [MRTVBoxSourceManager sharedManager].activeSubscriptionURLs;
+    MRSourceHubConfigSheetViewController *sheetVC = [[MRSourceHubConfigSheetViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    __weak typeof(sheetVC) weakSheet = sheetVC;
 
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"配置影视库 JSON 源";
-    if (activeURLs.count > 0) {
-        alert.informativeText = [NSString stringWithFormat:@"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites、lives 或苹果 CMS JSON），或从本地导入 .json 文件（当前已汇集 %lu 个源）：", (unsigned long)activeURLs.count];
-    } else {
-        alert.informativeText = @"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites、lives 或苹果 CMS JSON），或从本地导入 .json 文件：";
-    }
-    [alert addButtonWithTitle:@"确定并加载"];
-    [alert addButtonWithTitle:@"选择本地 JSON…"];
-    [alert addButtonWithTitle:@"取消"];
-    for (NSButton *button in alert.buttons) button.focusRingType = NSFocusRingTypeNone;
-
-    NSView *accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 102)];
-
-    MRTextField *urlField = [[MRTextField alloc] initWithFrame:NSMakeRect(0, 72, 420, 26)];
-    urlField.focusRingType = NSFocusRingTypeNone;
-    urlField.placeholderString = @"https://example.com/tvbox.json";
-    urlField.stringValue = (activeURLs.count == 0) ? ([MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"") : @"";
-    [accessory addSubview:urlField];
-
-    NSArray<NSDictionary<NSString *, NSString *> *> *saved = [MRTVBoxSourceManager sharedManager].savedSubscriptions;
-    NSPopUpButton *historyPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 38, 420, 24) pullsDown:NO];
-    historyPopUp.focusRingType = NSFocusRingTypeNone;
-    [historyPopUp addItemWithTitle:@"历史订阅源快速填入…"];
-    for (NSDictionary *entry in saved) {
-        NSString *label = [NSString stringWithFormat:@"%@  (%@)", entry[@"name"], entry[@"url"]];
-        [historyPopUp addItemWithTitle:label];
-        historyPopUp.lastItem.representedObject = entry[@"url"];
-    }
-    historyPopUp.enabled = (saved.count > 0);
-    historyPopUp.target = self;
-    historyPopUp.action = @selector(onHistoryPopUpChanged:);
-    objc_setAssociatedObject(historyPopUp, "target_url_field", urlField, OBJC_ASSOCIATION_ASSIGN);
-    [accessory addSubview:historyPopUp];
-
-    NSTextField *modeLabel = [NSTextField labelWithString:@"导入方式："];
-    modeLabel.font = [NSFont systemFontOfSize:12];
-    modeLabel.frame = NSMakeRect(0, 7, 68, 18);
-    [accessory addSubview:modeLabel];
-
-    NSSegmentedControl *modeControl = [NSSegmentedControl segmentedControlWithLabels:@[@"追加（汇集多源）", @"覆盖（替换现有）"]
-                                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                                              target:nil
-                                                                              action:NULL];
-    modeControl.frame = NSMakeRect(70, 4, 260, 24);
-    modeControl.selectedSegment = 0; // 默认追加
-    modeControl.focusRingType = NSFocusRingTypeNone;
-    [accessory addSubview:modeControl];
-
-    alert.accessoryView = accessory;
-    [alert.window setInitialFirstResponder:urlField];
-
-    NSModalResponse resp = [alert runModal];
-    BOOL shouldAppend = (modeControl.selectedSegment == 0);
-    if (resp == NSAlertFirstButtonReturn) {
-        NSString *chosenURL = [urlField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (chosenURL.length > 0) {
-            [self loadConfigFromURL:chosenURL isSubRepo:NO append:shouldAppend];
+    sheetVC.onClose = ^{
+        if (weakSheet) {
+            [weakSelf dismissViewController:weakSheet];
         }
-    } else if (resp == NSAlertSecondButtonReturn) {
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        panel.canChooseFiles = YES;
-        panel.canChooseDirectories = NO;
-        panel.allowsMultipleSelection = NO;
-        if ([panel runModal] == NSModalResponseOK && panel.URL) {
-            [[MRTVBoxSourceManager sharedManager] registerSecurityScopedBookmarkForFileURL:panel.URL];
-            [self loadConfigFromURL:panel.URL.path isSubRepo:NO append:shouldAppend];
+    };
+
+    sheetVC.onLoadSource = ^(NSString *urlString, BOOL append) {
+        if (weakSheet) {
+            [weakSelf dismissViewController:weakSheet];
         }
-    }
+        if (urlString.length > 0) {
+            [weakSelf loadConfigFromURL:urlString isSubRepo:NO append:append];
+        }
+    };
+
+    sheetVC.onActiveSourcesChanged = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSArray<NSString *> *remaining = [MRTVBoxSourceManager sharedManager].activeSubscriptionURLs;
+        if (remaining.count == 0) {
+            [strongSelf resetToEmptySourceState];
+        } else {
+            [strongSelf autoLoadLastSubscription];
+        }
+    };
+
+    CGFloat parentWidth = NSWidth(self.view.window.contentView.bounds);
+    CGFloat parentHeight = NSHeight(self.view.window.contentView.bounds);
+    CGFloat targetWidth = (parentWidth > 0) ? MIN(640.0, MAX(540.0, parentWidth - 80.0)) : 620.0;
+    CGFloat targetHeight = (parentHeight > 0) ? MIN(560.0, MAX(460.0, parentHeight - 70.0)) : 540.0;
+    NSSize size = NSMakeSize(targetWidth, targetHeight);
+    [sheetVC.view setFrameSize:size];
+    [sheetVC.view.widthAnchor constraintEqualToConstant:size.width].active = YES;
+    [sheetVC.view.heightAnchor constraintEqualToConstant:size.height].active = YES;
+    sheetVC.preferredContentSize = size;
+
+    [self presentViewControllerAsModalWindow:sheetVC];
 }
 
 - (void)onPrevPage:(id)sender
