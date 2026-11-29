@@ -1141,9 +1141,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     } else {
         [self.sourceHubWindow makeKeyAndOrderFront:sender];
         [NSApp activateIgnoringOtherApps:YES];
-        if (self.view.window.isVisible) {
-            [self.view.window orderOut:nil];
-        }
+        [self.view.window orderOut:nil];
     }
 }
 
