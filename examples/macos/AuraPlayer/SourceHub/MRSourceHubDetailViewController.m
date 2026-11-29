@@ -16,6 +16,7 @@
 @end
 
 @interface MRSourceHubDetailViewController ()
+@property (nonatomic, assign) CGFloat episodeLayoutWidth;
 @property (nonatomic, strong) MRTVBoxVodItem *vodItem;
 @property (nonatomic, strong) MRTVBoxSite *site;
 @property (nonatomic, assign) NSInteger selectedSourceIndex;
@@ -23,6 +24,7 @@
 @property (nonatomic, strong) NSImageView *posterView;
 @property (nonatomic, strong) NSTextField *titleLabel;
 @property (nonatomic, strong) NSTextField *metaLabel;
+@property (nonatomic, strong) NSTextField *directorLabel;
 @property (nonatomic, strong) NSTextField *castLabel;
 @property (nonatomic, strong) NSTextField *synopsisLabel;
 @property (nonatomic, strong) NSSegmentedControl *sourceSegmented;
@@ -100,13 +102,24 @@
     self.metaLabel.textColor = [NSColor colorWithRed:0.45 green:0.82 blue:1.0 alpha:1.0];
     [self.view addSubview:self.metaLabel];
 
-    self.castLabel = [NSTextField labelWithString:@""];
-    self.castLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.castLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightRegular];
-    self.castLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.65];
-    self.castLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.directorLabel = [NSTextField labelWithString:@""];
+    self.directorLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.castLabel = [NSTextField wrappingLabelWithString:@""];
+    self.castLabel.lineBreakMode = NSLineBreakByWordWrapping;
     self.castLabel.maximumNumberOfLines = 2;
-    [self.view addSubview:self.castLabel];
+    self.castLabel.cell.truncatesLastVisibleLine = YES;
+    NSStackView *credits = [NSStackView stackViewWithViews:@[self.directorLabel, self.castLabel]];
+    credits.orientation = NSUserInterfaceLayoutOrientationVertical;
+    credits.alignment = NSLayoutAttributeLeading;
+    credits.spacing = 2;
+    credits.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:credits];
+    for (NSTextField *label in @[self.directorLabel, self.castLabel]) {
+        label.font = [NSFont systemFontOfSize:12];
+        label.textColor = [NSColor colorWithWhite:1.0 alpha:0.65];
+        [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [label.widthAnchor constraintEqualToAnchor:credits.widthAnchor].active = YES;
+    }
 
     self.synopsisLabel = [NSTextField wrappingLabelWithString:@""];
     self.synopsisLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -184,11 +197,11 @@
         [self.metaLabel.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
         [self.metaLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
 
-        [self.castLabel.topAnchor constraintEqualToAnchor:self.metaLabel.bottomAnchor constant:8],
-        [self.castLabel.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
-        [self.castLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
+        [credits.topAnchor constraintEqualToAnchor:self.metaLabel.bottomAnchor constant:8],
+        [credits.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
+        [credits.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
 
-        [self.synopsisLabel.topAnchor constraintEqualToAnchor:self.castLabel.bottomAnchor constant:8],
+        [self.synopsisLabel.topAnchor constraintEqualToAnchor:credits.bottomAnchor constant:8],
         [self.synopsisLabel.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
         [self.synopsisLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
 
@@ -245,11 +258,14 @@
     if (self.vodItem.typeName.length > 0) [metaParts addObject:self.vodItem.typeName];
     self.metaLabel.stringValue = [metaParts componentsJoinedByString:@"  ·  "];
 
-    NSMutableArray<NSString *> *castParts = [NSMutableArray array];
-    if (self.vodItem.vodDirector.length > 0) [castParts addObject:[NSString stringWithFormat:@"导演：%@", self.vodItem.vodDirector]];
-    if (self.vodItem.vodActor.length > 0) [castParts addObject:[NSString stringWithFormat:@"主演：%@", self.vodItem.vodActor]];
-    self.castLabel.stringValue = [castParts componentsJoinedByString:@"   "];
-
+    NSString *director = self.vodItem.vodDirector;
+    self.directorLabel.hidden = director.length == 0;
+    self.directorLabel.stringValue = director.length ? [@"导演：" stringByAppendingString:director] : @"";
+    self.directorLabel.toolTip = self.directorLabel.stringValue;
+    NSString *actors = self.vodItem.vodActor;
+    self.castLabel.hidden = actors.length == 0;
+    self.castLabel.stringValue = actors.length ? [@"主演：" stringByAppendingString:actors] : @"";
+    self.castLabel.toolTip = self.castLabel.stringValue;
     self.synopsisLabel.stringValue = self.vodItem.vodContent.length > 0 ? self.vodItem.vodContent : @"暂无简介";
 
     __weak typeof(self) weakSelf = self;
@@ -274,22 +290,35 @@
     [self rebuildEpisodeButtons];
 }
 
+- (void)viewDidLayout
+{
+    [super viewDidLayout];
+    CGFloat width = NSWidth(self.episodesScrollView.contentView.bounds);
+    if (width > 0 && self.episodeLayoutWidth != width) {
+        [self rebuildEpisodeButtons];
+    }
+}
+
 - (void)rebuildEpisodeButtons
 {
     for (NSView *sub in [self.episodesContainer.subviews copy]) {
         [sub removeFromSuperview];
     }
 
+    CGFloat containerWidth = NSWidth(self.episodesScrollView.contentView.bounds);
+    self.episodeLayoutWidth = containerWidth;
+    if (containerWidth <= 0) return;
+
     if (self.selectedSourceIndex < 0 || self.selectedSourceIndex >= (NSInteger)self.vodItem.playSources.count) {
         NSTextField *emptyLbl = [NSTextField labelWithString:@"暂无可播放剧集"];
         emptyLbl.textColor = [NSColor colorWithWhite:1.0 alpha:0.45];
-        emptyLbl.frame = NSMakeRect(0, 12, 240, 24);
+        self.episodesContainer.frame = NSMakeRect(0, 0, containerWidth, 48);
+        emptyLbl.frame = NSMakeRect(0, 12, containerWidth, 24);
         [self.episodesContainer addSubview:emptyLbl];
         return;
     }
 
     MRTVBoxPlaySource *src = self.vodItem.playSources[self.selectedSourceIndex];
-    CGFloat containerWidth = MAX(680.0, self.episodesScrollView.bounds.size.width - 12.0);
     CGFloat btnW = 104.0;
     CGFloat btnH = 34.0;
     CGFloat spacing = 10.0;

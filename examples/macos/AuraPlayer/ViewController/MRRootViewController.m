@@ -89,6 +89,8 @@ static NSString *MRFormatPlayedTime(double currentPosition, double duration) {
 @end
 
 @interface MRRootViewController ()<MRDragViewDelegate,MRTrackingViewDelegate,NSMenuDelegate,FSVideoRenderingDelegate>
+@property (nonatomic, strong) NSVisualEffectView *playerTitleBar;
+@property (nonatomic, strong) NSTextField *playerTitleLabel;
 
 @property (nonatomic, weak) IBOutlet NSView *playerContainer;
 @property (nonatomic, weak) IBOutlet NSView *siderBarContainer;
@@ -339,6 +341,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     [self observerCocoaBingsChange];
     [self setupUpgradedPlaybackControls];
+    [self setupPlayerTitleBar];
     
     OBSERVER_NOTIFICATION(self, _playExplorerMovies:,kPlayExplorerMovieNotificationName_G, nil);
     OBSERVER_NOTIFICATION(self, _playNetMovies:,kPlayNetMovieNotificationName_G, nil);
@@ -391,6 +394,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [super viewDidAppear];
     [self applyPlayerBackgroundSettings];
     if (self.view.window) {
+        self.view.window.titleVisibility = NSWindowTitleHidden;
+        self.view.window.titlebarAppearsTransparent = YES;
         self.view.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     }
 }
@@ -1189,13 +1194,14 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     overlay.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.0].CGColor;
     [self.view addSubview:overlay];
     self.sidebarOverlayView = overlay;
+    [self toggleTitleBar:YES];
     self.activeSidebarType = type;
     
     // Fill superview constraints for overlay
     [NSLayoutConstraint activateConstraints:@[
         [overlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [overlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [overlay.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [overlay.topAnchor constraintEqualToAnchor:self.playerTitleBar.bottomAnchor],
         [overlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
     
@@ -1255,6 +1261,35 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }];
 }
 
+- (void)setupPlayerTitleBar
+{
+    NSVisualEffectView *bar = [[NSVisualEffectView alloc] init];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    bar.material = NSVisualEffectMaterialHUDWindow;
+    bar.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    [self.view addSubview:bar];
+    self.playerTitleBar = bar;
+
+    NSTextField *label = [NSTextField labelWithString:self.title];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    label.alignment = NSTextAlignmentCenter;
+    label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    label.maximumNumberOfLines = 1;
+    [bar addSubview:label];
+    self.playerTitleLabel = label;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [bar.heightAnchor constraintEqualToConstant:28],
+        [label.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [label.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:76],
+        [label.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-76],
+    ]];
+}
+
 - (void)toggleTitleBar:(BOOL)show
 {
     if (self.sidebarOverlayView) {
@@ -1265,9 +1300,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         return;
     }
     
-    if (show == self.view.window.titlebarAppearsTransparent) {
-        self.view.window.titlebarAppearsTransparent = !show;
-        self.view.window.titleVisibility = show ? NSWindowTitleVisible : NSWindowTitleHidden;
+    if (show == self.playerTitleBar.hidden) {
+        self.playerTitleBar.hidden = !show;
         [[self.view.window standardWindowButton:NSWindowCloseButton] setHidden:!show];
         [[self.view.window standardWindowButton:NSWindowMiniaturizeButton] setHidden:!show];
         [[self.view.window standardWindowButton:NSWindowZoomButton] setHidden:!show];
@@ -1283,17 +1317,11 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 - (void)trackingView:(MRTrackingView *)view mouseEntered:(NSEvent *)event
 {
-    if ([event locationInWindow].y > self.view.bounds.size.height - 35) {
-        return;
-    }
     [self toggleTitleBar:YES];
 }
 
 - (void)trackingView:(MRTrackingView *)view mouseMoved:(NSEvent *)event
 {
-    if ([event locationInWindow].y > self.view.bounds.size.height - 35) {
-        return;
-    }
     [self toggleTitleBar:YES];
 }
 
@@ -2318,6 +2346,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     NSString *title = [NSString stringWithFormat:@"(%ld/%ld)%@",(long)idx,[[self playList] count],videoName];
     [self.view.window setTitle:title];
+    self.playerTitleLabel.stringValue = title;
     
     [self updatePlayPauseBtnState:NO];
     self.playCtrlBtn.state = NSControlStateValueOff;
@@ -2862,7 +2891,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.playingUrl = nil;
     }
     
-    [self.view.window setTitle:@""];
+    [self.view.window setTitle:self.title];
+    self.playerTitleLabel.stringValue = self.title;
+    [self toggleTitleBar:YES];
     self.playedTimeLb.stringValue = @"--:-- / --:--";
     self.playerSlider.playedValue = 0;
     self.playerSlider.preloadValue = 0;

@@ -877,6 +877,13 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         }];
     };
 
+    CGFloat width = NSWidth(self.view.window.contentView.bounds);
+    if (width > 0) {
+        NSSize size = NSMakeSize(width, NSHeight(detailVC.view.frame));
+        [detailVC.view setFrameSize:size];
+        [detailVC.view.widthAnchor constraintEqualToConstant:width].active = YES;
+        detailVC.preferredContentSize = size;
+    }
     [self presentViewControllerAsSheet:detailVC];
 }
 
