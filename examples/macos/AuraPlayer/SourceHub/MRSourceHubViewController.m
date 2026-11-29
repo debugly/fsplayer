@@ -11,6 +11,7 @@
 #import "MRTVBoxSourceManager.h"
 #import "MRSourceHubPosterItem.h"
 #import "MRSourceHubDetailViewController.h"
+#import "MRTextField.h"
 #import <objc/runtime.h>
 
 static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHubPosterItem";
@@ -25,9 +26,74 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 }
 @end
 
+@interface MRSourceHubTopBarView : NSView
+@end
+
+@implementation MRSourceHubTopBarView
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event
+{
+    return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow
+{
+    return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    if (event.clickCount == 2) {
+        NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+        if ([action isEqualToString:@"Minimize"]) {
+            [self.window miniaturize:nil];
+        } else if (![action isEqualToString:@"None"]) {
+            [self.window performZoom:nil];
+        }
+        return;
+    }
+    [self.window performWindowDragWithEvent:event];
+}
+
+@end
+
+@interface MRSourceHubPassThroughView : NSView
+@end
+
+@implementation MRSourceHubPassThroughView
+- (NSView *)hitTest:(NSPoint)point
+{
+    return nil;
+}
+@end
+
+@interface MRSourceHubPassThroughLabel : NSTextField
+@end
+
+@implementation MRSourceHubPassThroughLabel
+- (NSView *)hitTest:(NSPoint)point
+{
+    return nil;
+}
+@end
+
+@interface MRSourceHubActionButton : NSButton
+@end
+
+@implementation MRSourceHubActionButton
+- (NSView *)hitTest:(NSPoint)point
+{
+    if (!self.isEnabled) {
+        return nil;
+    }
+    return [super hitTest:point];
+}
+@end
+
 @interface MRSourceHubViewController () <NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate>
 
 // Top bar
+@property (nonatomic, strong) NSLayoutConstraint *topBarLeadingConstraint;
 @property (nonatomic, strong) NSPopUpButton *repoPopUp;
 @property (nonatomic, strong) NSPopUpButton *sitePopUp;
 @property (nonatomic, strong) NSSearchField *searchField;
@@ -98,6 +164,48 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [self autoLoadLastSubscription];
 }
 
+- (void)viewDidAppear
+{
+    [super viewDidAppear];
+    NSWindow *window = self.view.window;
+    if (window) {
+        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.titleVisibility = NSWindowTitleHidden;
+        window.titlebarAppearsTransparent = YES;
+        if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+    }
+    [self updateTopBarLeadingInset];
+}
+
+- (void)viewDidLayout
+{
+    [super viewDidLayout];
+    [self updateTopBarLeadingInset];
+}
+
+- (void)updateTopBarLeadingInset
+{
+    if (!self.topBarLeadingConstraint) return;
+    CGFloat leadingInset = 78.0;
+    NSWindow *window = self.view.window;
+    if (window) {
+        if ((window.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+            leadingInset = 18.0;
+        } else {
+            NSButton *zoomButton = [window standardWindowButton:NSWindowZoomButton];
+            if (zoomButton && !zoomButton.hidden && zoomButton.window == window) {
+                NSRect zoomRectInView = [self.view convertRect:zoomButton.bounds fromView:zoomButton];
+                leadingInset = MAX(78.0, ceil(NSMaxX(zoomRectInView)) + 16.0);
+            }
+        }
+    }
+    if (fabs(self.topBarLeadingConstraint.constant - leadingInset) > 0.5) {
+        self.topBarLeadingConstraint.constant = leadingInset;
+    }
+}
+
 #pragma mark - Layout (Yingshicang Style)
 
 - (void)setupLayout
@@ -105,29 +213,31 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.view.wantsLayer = YES;
     self.view.layer.backgroundColor = [NSColor colorWithRed:0.07 green:0.08 blue:0.10 alpha:1.0].CGColor;
 
-    // 1. Top Header Bar
-    NSView *topBar = [[NSView alloc] init];
+    // 1. Top Header Bar (Merged into transparent window titlebar)
+    MRSourceHubTopBarView *topBar = [[MRSourceHubTopBarView alloc] init];
     topBar.translatesAutoresizingMaskIntoConstraints = NO;
     topBar.wantsLayer = YES;
     topBar.layer.backgroundColor = [NSColor colorWithRed:0.10 green:0.11 blue:0.14 alpha:1.0].CGColor;
     [self.view addSubview:topBar];
 
-    NSView *topBorder = [[NSView alloc] init];
+    MRSourceHubPassThroughView *topBorder = [[MRSourceHubPassThroughView alloc] init];
     topBorder.translatesAutoresizingMaskIntoConstraints = NO;
     topBorder.wantsLayer = YES;
     topBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.09].CGColor;
     [topBar addSubview:topBorder];
 
-    NSTextField *brandLabel = [NSTextField labelWithString:@"影视库"];
+    MRSourceHubPassThroughLabel *brandLabel = [MRSourceHubPassThroughLabel labelWithString:@"影视库"];
     brandLabel.translatesAutoresizingMaskIntoConstraints = NO;
     brandLabel.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
     brandLabel.textColor = [NSColor whiteColor];
+    [brandLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     [topBar addSubview:brandLabel];
 
     self.repoPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     self.repoPopUp.focusRingType = NSFocusRingTypeNone;
     self.repoPopUp.translatesAutoresizingMaskIntoConstraints = NO;
     self.repoPopUp.controlSize = NSControlSizeSmall;
+    [self.repoPopUp setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     self.repoPopUp.target = self;
     self.repoPopUp.action = @selector(onRepoChanged:);
     self.repoPopUp.hidden = YES;
@@ -164,7 +274,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.searchField.action = @selector(onSearchSubmitted:);
     [topBar addSubview:self.searchField];
 
-    self.liveButton = [NSButton buttonWithTitle:@"直播" target:self action:@selector(onLiveClicked:)];
+    self.liveButton = [MRSourceHubActionButton buttonWithTitle:@"直播" target:self action:@selector(onLiveClicked:)];
     self.liveButton.focusRingType = NSFocusRingTypeNone;
     self.liveButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.liveButton.bordered = NO;
@@ -338,25 +448,27 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     self.nextPageBtn.enabled = NO;
     [bottomBar addSubview:self.nextPageBtn];
 
+    self.topBarLeadingConstraint = [brandLabel.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor constant:78];
+
     [NSLayoutConstraint activateConstraints:@[
         // Top bar
         [topBar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [topBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [topBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [topBar.heightAnchor constraintEqualToConstant:54],
+        [topBar.heightAnchor constraintEqualToConstant:48],
 
         [topBorder.bottomAnchor constraintEqualToAnchor:topBar.bottomAnchor],
         [topBorder.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor],
         [topBorder.trailingAnchor constraintEqualToAnchor:topBar.trailingAnchor],
         [topBorder.heightAnchor constraintEqualToConstant:0.5],
 
-        [brandLabel.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor constant:18],
+        self.topBarLeadingConstraint,
         [brandLabel.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
 
         [self.sitePopUp.leadingAnchor constraintEqualToAnchor:brandLabel.trailingAnchor constant:14],
         [self.sitePopUp.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
         [self.sitePopUp.heightAnchor constraintEqualToConstant:28],
-        [self.sitePopUp.widthAnchor constraintGreaterThanOrEqualToConstant:150],
+        [self.sitePopUp.widthAnchor constraintGreaterThanOrEqualToConstant:130],
         [self.sitePopUp.widthAnchor constraintLessThanOrEqualToConstant:220],
 
         [self.repoPopUp.leadingAnchor constraintEqualToAnchor:self.sitePopUp.trailingAnchor constant:8],
@@ -447,24 +559,139 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)autoLoadLastSubscription
 {
-    NSString *lastURL = [MRTVBoxSourceManager sharedManager].activeSubscriptionURL;
-    if (lastURL.length > 0) {
-        [self loadConfigFromURL:lastURL isSubRepo:NO];
+    NSArray<NSString *> *urls = [MRTVBoxSourceManager sharedManager].activeSubscriptionURLs;
+    if (urls.count > 1) {
+        [self loadAggregatedConfigsFromURLs:urls];
+    } else if (urls.count == 1) {
+        [self loadConfigFromURL:urls.firstObject isSubRepo:NO append:NO];
     } else {
         self.emptyStateView.hidden = NO;
     }
 }
 
-- (void)loadConfigFromURL:(NSString *)urlString isSubRepo:(BOOL)isSubRepo
+- (void)clearDisplayedContent
+{
+    self.selectedCategoryId = nil;
+    self.activeSearchKeyword = nil;
+    self.searchField.stringValue = @"";
+    self.currentPage = 1;
+    self.totalPages = 1;
+    self.categories = @[];
+    self.vodItems = @[];
+    [self rebuildCategoryButtons];
+    [self.collectionView reloadData];
+    [self updatePaginationUI];
+}
+
+- (void)applyLoadedConfig:(MRTVBoxConfig *)config isSubRepo:(BOOL)isSubRepo append:(BOOL)append previousSite:(nullable MRTVBoxSite *)previousSite
+{
+    // Handle multi-repo (影视仓 urls)
+    if (config.isMultiRepo && !isSubRepo) {
+        self.currentMultiRepos = config.repos;
+        [self.repoPopUp removeAllItems];
+        for (MRTVBoxRepoItem *r in config.repos) {
+            [self.repoPopUp addItemWithTitle:r.name];
+        }
+        self.repoPopUp.hidden = NO;
+        MRTVBoxRepoItem *firstRepo = config.repos.firstObject;
+        if (firstRepo) {
+            [self loadConfigFromURL:firstRepo.url isSubRepo:YES append:append];
+        }
+        return;
+    }
+
+    if (!isSubRepo && !append) {
+        self.currentMultiRepos = @[];
+        self.repoPopUp.hidden = YES;
+    }
+
+    // Populate site dropdown
+    [self.sitePopUp removeAllItems];
+    MRTVBoxSite *activeSite = [MRTVBoxSourceManager sharedManager].currentSite;
+    for (MRTVBoxSite *s in config.sites) {
+        NSString *label = s.isJSONSupported ? s.name : [NSString stringWithFormat:@"%@ (非JSON)", s.name];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""];
+        item.representedObject = s;
+        [self.sitePopUp.menu addItem:item];
+        if (s == activeSite) {
+            [self.sitePopUp selectItem:item];
+        }
+    }
+    if (config.sites.count == 0) {
+        [self.sitePopUp addItemWithTitle:@"无可用站点"];
+    }
+
+    self.liveButton.enabled = (config.lives.count > 0);
+    self.liveButton.alphaValue = self.liveButton.enabled ? 1 : 0.45;
+
+    if (activeSite) {
+        if (append && activeSite == previousSite && self.vodItems.count > 0) {
+            // Appended a pure live source (or duplicate site); keep current grid intact and update status.
+            self.statusLabel.stringValue = [NSString stringWithFormat:@"已追加源 · 共 %lu 个站点 · %lu 个直播源",
+                                            (unsigned long)config.sites.count,
+                                            (unsigned long)config.lives.count];
+        } else {
+            [self loadHomeForSite:activeSite];
+        }
+    } else if (config.lives.count > 0) {
+        [self clearDisplayedContent];
+        self.statusLabel.stringValue = [NSString stringWithFormat:@"已加载 %lu 个直播源，可点击右上角「直播」播放", (unsigned long)config.lives.count];
+        self.emptyStateView.hidden = NO;
+        self.emptyTitleLabel.stringValue = @"已加载直播源";
+        self.emptySubLabel.stringValue = @"点击右上角「直播」按钮即可展开频道播放，或继续追加点播 JSON 源";
+    } else {
+        [self clearDisplayedContent];
+        self.statusLabel.stringValue = @"配置已加载，但未找到可解析站点";
+        self.emptyTitleLabel.stringValue = @"无可用站点";
+        self.emptySubLabel.stringValue = @"当前配置未包含可解析的点播站点，请重新配置或追加其他 JSON 源";
+        self.emptyStateView.hidden = NO;
+    }
+}
+
+- (void)loadAggregatedConfigsFromURLs:(NSArray<NSString *> *)urls
 {
     NSUInteger token = ++self.requestToken;
     self.loadingConfig = YES;
     self.loadingHome = NO;
     self.sitePopUp.enabled = NO;
     self.searchField.enabled = NO;
-    [self setLoading:YES status:[NSString stringWithFormat:@"正在加载源：%@", urlString]];
+    [self setLoading:YES status:[NSString stringWithFormat:@"正在恢复 %lu 个已汇集影视源…", (unsigned long)urls.count]];
     __weak typeof(self) weakSelf = self;
-    [[MRTVBoxSourceManager sharedManager] loadConfigFromURLString:urlString completion:^(MRTVBoxConfig * _Nullable config, NSError * _Nullable error) {
+    [[MRTVBoxSourceManager sharedManager] loadConfigsFromURLStrings:urls completion:^(MRTVBoxConfig * _Nullable config, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.requestToken != token) return;
+        strongSelf.loadingConfig = NO;
+        strongSelf.sitePopUp.enabled = YES;
+        strongSelf.searchField.enabled = YES;
+        [strongSelf setLoading:NO status:nil];
+
+        if (error || !config) {
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"加载失败：%@", error.localizedDescription ?: @"未知错误"];
+            strongSelf.emptyStateView.hidden = (strongSelf.vodItems.count > 0);
+            strongSelf.emptyTitleLabel.stringValue = @"源加载失败";
+            strongSelf.emptySubLabel.stringValue = error.localizedDescription ?: @"请检查网络或 JSON 格式后重试";
+            return;
+        }
+        [strongSelf applyLoadedConfig:config isSubRepo:NO append:NO previousSite:nil];
+    }];
+}
+
+- (void)loadConfigFromURL:(NSString *)urlString isSubRepo:(BOOL)isSubRepo
+{
+    [self loadConfigFromURL:urlString isSubRepo:isSubRepo append:NO];
+}
+
+- (void)loadConfigFromURL:(NSString *)urlString isSubRepo:(BOOL)isSubRepo append:(BOOL)append
+{
+    NSUInteger token = ++self.requestToken;
+    MRTVBoxSite *previousSite = [MRTVBoxSourceManager sharedManager].currentSite;
+    self.loadingConfig = YES;
+    self.loadingHome = NO;
+    self.sitePopUp.enabled = NO;
+    self.searchField.enabled = NO;
+    [self setLoading:YES status:[NSString stringWithFormat:@"%@：%@", append ? @"正在追加源" : @"正在加载源", urlString]];
+    __weak typeof(self) weakSelf = self;
+    [[MRTVBoxSourceManager sharedManager] loadConfigFromURLString:urlString append:append completion:^(MRTVBoxConfig * _Nullable config, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.requestToken != token) return;
         strongSelf.loadingConfig = NO;
@@ -486,51 +713,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
             return;
         }
 
-        // Handle multi-repo (影视仓 urls)
-        if (config.isMultiRepo && !isSubRepo) {
-            strongSelf.currentMultiRepos = config.repos;
-            [strongSelf.repoPopUp removeAllItems];
-            for (MRTVBoxRepoItem *r in config.repos) {
-                [strongSelf.repoPopUp addItemWithTitle:r.name];
-            }
-            strongSelf.repoPopUp.hidden = NO;
-            MRTVBoxRepoItem *firstRepo = config.repos.firstObject;
-            if (firstRepo) {
-                [strongSelf loadConfigFromURL:firstRepo.url isSubRepo:YES];
-            }
-            return;
-        }
-
-        if (!isSubRepo) {
-            strongSelf.currentMultiRepos = @[];
-            strongSelf.repoPopUp.hidden = YES;
-        }
-
-        // Populate site dropdown
-        [strongSelf.sitePopUp removeAllItems];
-        MRTVBoxSite *activeSite = [MRTVBoxSourceManager sharedManager].currentSite;
-        for (MRTVBoxSite *s in config.sites) {
-            NSString *label = s.isJSONSupported ? s.name : [NSString stringWithFormat:@"%@ (非JSON)", s.name];
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""];
-            item.representedObject = s;
-            [strongSelf.sitePopUp.menu addItem:item];
-            if (s == activeSite) {
-                [strongSelf.sitePopUp selectItem:item];
-            }
-        }
-        if (config.sites.count == 0) {
-            [strongSelf.sitePopUp addItemWithTitle:@"无可用站点"];
-        }
-
-        strongSelf.liveButton.enabled = (config.lives.count > 0);
-        strongSelf.liveButton.alphaValue = strongSelf.liveButton.enabled ? 1 : 0.45;
-
-        if (activeSite) {
-            [strongSelf loadHomeForSite:activeSite];
-        } else {
-            strongSelf.statusLabel.stringValue = @"配置已加载，但未找到可解析站点";
-            strongSelf.emptyStateView.hidden = NO;
-        }
+        [strongSelf applyLoadedConfig:config isSubRepo:isSubRepo append:append previousSite:previousSite];
     }];
 }
 
@@ -802,24 +985,30 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onConfigSourceClicked:(id)sender
 {
+    NSArray<NSString *> *activeURLs = [MRTVBoxSourceManager sharedManager].activeSubscriptionURLs;
+
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"配置影视库 JSON 源";
-    alert.informativeText = @"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites 或苹果 CMS JSON API），或从本地导入 .json 文件：";
+    if (activeURLs.count > 0) {
+        alert.informativeText = [NSString stringWithFormat:@"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites、lives 或苹果 CMS JSON），或从本地导入 .json 文件（当前已汇集 %lu 个源）：", (unsigned long)activeURLs.count];
+    } else {
+        alert.informativeText = @"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites、lives 或苹果 CMS JSON），或从本地导入 .json 文件：";
+    }
     [alert addButtonWithTitle:@"确定并加载"];
     [alert addButtonWithTitle:@"选择本地 JSON…"];
     [alert addButtonWithTitle:@"取消"];
     for (NSButton *button in alert.buttons) button.focusRingType = NSFocusRingTypeNone;
 
-    NSView *accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 68)];
+    NSView *accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 102)];
 
-    NSTextField *urlField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 38, 420, 26)];
+    MRTextField *urlField = [[MRTextField alloc] initWithFrame:NSMakeRect(0, 72, 420, 26)];
     urlField.focusRingType = NSFocusRingTypeNone;
     urlField.placeholderString = @"https://example.com/tvbox.json";
-    urlField.stringValue = [MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"";
+    urlField.stringValue = (activeURLs.count == 0) ? ([MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"") : @"";
     [accessory addSubview:urlField];
 
     NSArray<NSDictionary<NSString *, NSString *> *> *saved = [MRTVBoxSourceManager sharedManager].savedSubscriptions;
-    NSPopUpButton *historyPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 4, 420, 24) pullsDown:NO];
+    NSPopUpButton *historyPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 38, 420, 24) pullsDown:NO];
     historyPopUp.focusRingType = NSFocusRingTypeNone;
     [historyPopUp addItemWithTitle:@"历史订阅源快速填入…"];
     for (NSDictionary *entry in saved) {
@@ -833,14 +1022,29 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     objc_setAssociatedObject(historyPopUp, "target_url_field", urlField, OBJC_ASSOCIATION_ASSIGN);
     [accessory addSubview:historyPopUp];
 
+    NSTextField *modeLabel = [NSTextField labelWithString:@"导入方式："];
+    modeLabel.font = [NSFont systemFontOfSize:12];
+    modeLabel.frame = NSMakeRect(0, 7, 68, 18);
+    [accessory addSubview:modeLabel];
+
+    NSSegmentedControl *modeControl = [NSSegmentedControl segmentedControlWithLabels:@[@"追加（汇集多源）", @"覆盖（替换现有）"]
+                                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                              target:nil
+                                                                              action:NULL];
+    modeControl.frame = NSMakeRect(70, 4, 260, 24);
+    modeControl.selectedSegment = 0; // 默认追加
+    modeControl.focusRingType = NSFocusRingTypeNone;
+    [accessory addSubview:modeControl];
+
     alert.accessoryView = accessory;
     [alert.window setInitialFirstResponder:urlField];
 
     NSModalResponse resp = [alert runModal];
+    BOOL shouldAppend = (modeControl.selectedSegment == 0);
     if (resp == NSAlertFirstButtonReturn) {
         NSString *chosenURL = [urlField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (chosenURL.length > 0) {
-            [self loadConfigFromURL:chosenURL isSubRepo:NO];
+            [self loadConfigFromURL:chosenURL isSubRepo:NO append:shouldAppend];
         }
     } else if (resp == NSAlertSecondButtonReturn) {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -849,7 +1053,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         panel.allowsMultipleSelection = NO;
         if ([panel runModal] == NSModalResponseOK && panel.URL) {
             [[MRTVBoxSourceManager sharedManager] registerSecurityScopedBookmarkForFileURL:panel.URL];
-            [self loadConfigFromURL:panel.URL.path isSubRepo:NO];
+            [self loadConfigFromURL:panel.URL.path isSubRepo:NO append:shouldAppend];
         }
     }
 }
