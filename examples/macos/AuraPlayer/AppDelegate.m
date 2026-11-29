@@ -133,13 +133,18 @@
                 NSMutableArray *urls = [NSMutableArray array];
                 for (NSUInteger i = 1; i < args.count; i++) {
                     NSString *arg = args[i];
-                    if ([arg hasPrefix:@"-"]) continue;
-                    NSURL *url = [NSURL URLWithString:arg];
-                    if (!url || !url.scheme) {
-                        url = [NSURL fileURLWithPath:arg];
+                    if ([arg hasPrefix:@"-"]) {
+                        // Skip the value of Apple/Xcode launch flags such as "-NSDocumentRevisionsDebugMode YES"
+                        if (i + 1 < args.count && ![args[i + 1] hasPrefix:@"-"]) {
+                            i++;
+                        }
+                        continue;
                     }
-                    if (url) {
+                    NSURL *url = [NSURL URLWithString:arg];
+                    if (url && url.scheme.length > 1) {
                         [urls addObject:url];
+                    } else if ([[NSFileManager defaultManager] fileExistsAtPath:arg]) {
+                        [urls addObject:[NSURL fileURLWithPath:arg]];
                     }
                 }
                 if (urls.count > 0) {
