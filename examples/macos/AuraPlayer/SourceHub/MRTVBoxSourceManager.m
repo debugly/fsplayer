@@ -11,6 +11,7 @@
 static NSString * const kAuraSavedSubscriptionsKey = @"aura_tvbox_subscriptions_v1";
 static NSString * const kAuraActiveSubscriptionKey = @"aura_tvbox_active_url_v1";
 static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
+static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmarks_v1";
 
 @interface MRTVBoxSourceManager ()
 @property (nonatomic, strong, nullable) MRTVBoxConfig *currentConfig;
@@ -39,13 +40,126 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         cfg.timeoutIntervalForRequest = 15.0;
         cfg.timeoutIntervalForResource = 30.0;
         cfg.HTTPAdditionalHeaders = @{
-            @"User-Agent": @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) AuraPlayer/1.0 Safari/537.36"
+            @"User-Agent": @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            @"Accept": @"application/json, text/plain, */*"
         };
         _session = [NSURLSession sessionWithConfiguration:cfg];
         _imageCache = [[NSCache alloc] init];
         _imageCache.countLimit = 240;
     }
     return self;
+}
+
+#pragma mark - Local Sandbox Bookmark & Cache Management
+
+- (nullable NSString *)sandboxCacheDirectory
+{
+    NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *baseDir = paths.firstObject;
+    if (baseDir.length == 0) return nil;
+    NSString *cacheDir = [baseDir stringByAppendingPathComponent:@"AuraSourceCache"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+    return cacheDir;
+}
+
+- (nullable NSString *)cachedFilePathForOriginalPath:(NSString *)originalPath
+{
+    NSString *cacheDir = [self sandboxCacheDirectory];
+    if (!cacheDir || originalPath.length == 0) return nil;
+    NSString *fileName = [NSString stringWithFormat:@"%lu_%@", (unsigned long)[originalPath hash], [originalPath lastPathComponent]];
+    return [cacheDir stringByAppendingPathComponent:fileName];
+}
+
+- (void)cacheLocalJSONData:(NSData *)data forOriginalPath:(NSString *)originalPath
+{
+    if (data.length == 0 || originalPath.length == 0) return;
+    NSString *cachePath = [self cachedFilePathForOriginalPath:originalPath];
+    if (cachePath) {
+        [data writeToFile:cachePath atomically:YES];
+    }
+}
+
+- (void)registerSecurityScopedBookmarkForFileURL:(NSURL *)fileURL
+{
+    if (!fileURL.isFileURL) return;
+    NSString *path = fileURL.path;
+    if (path.length == 0) return;
+
+    NSError *bmError = nil;
+    NSData *bookmark = [fileURL bookmarkDataWithOptions:(NSURLBookmarkCreationWithSecurityScope | NSURLBookmarkCreationSecurityScopeAllowOnlyReadAccess)
+                         includingResourceValuesForKeys:nil
+                                          relativeToURL:nil
+                                                  error:&bmError];
+    if (bookmark.length > 0) {
+        NSDictionary *existing = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAuraLocalFileBookmarksKey];
+        NSMutableDictionary *mut = existing ? [existing mutableCopy] : [NSMutableDictionary dictionary];
+        mut[path] = bookmark;
+        [[NSUserDefaults standardUserDefaults] setObject:mut forKey:kAuraLocalFileBookmarksKey];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
+
+    NSData *rawData = [NSData dataWithContentsOfURL:fileURL];
+    if (rawData.length > 0) {
+        [self cacheLocalJSONData:rawData forOriginalPath:path];
+    }
+}
+
+- (nullable NSData *)readLocalFileWithSandboxSupport:(NSString *)rawPath error:(NSError * _Nullable * _Nullable)outError
+{
+    NSURL *initialURL = [rawPath hasPrefix:@"file://"] ? [NSURL URLWithString:rawPath] : [NSURL fileURLWithPath:rawPath];
+    NSString *path = initialURL.path ?: rawPath;
+
+    // 1. Try security-scoped bookmark first (persists across app restarts)
+    NSDictionary *bookmarks = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAuraLocalFileBookmarksKey];
+    NSData *bookmarkData = [bookmarks isKindOfClass:[NSDictionary class]] ? bookmarks[path] : nil;
+    if ([bookmarkData isKindOfClass:[NSData class]] && bookmarkData.length > 0) {
+        BOOL isStale = NO;
+        NSError *resolveErr = nil;
+        NSURL *resolvedURL = [NSURL URLByResolvingBookmarkData:bookmarkData
+                                                       options:NSURLBookmarkResolutionWithSecurityScope
+                                                 relativeToURL:nil
+                                           bookmarkDataIsStale:&isStale
+                                                         error:&resolveErr];
+        if (resolvedURL) {
+            BOOL accessed = [resolvedURL startAccessingSecurityScopedResource];
+            NSError *readErr = nil;
+            NSData *data = [NSData dataWithContentsOfURL:resolvedURL options:0 error:&readErr];
+            if (isStale && data.length > 0) {
+                [self registerSecurityScopedBookmarkForFileURL:resolvedURL];
+            }
+            if (accessed) {
+                [resolvedURL stopAccessingSecurityScopedResource];
+            }
+            if (data.length > 0) {
+                [self cacheLocalJSONData:data forOriginalPath:path];
+                return data;
+            }
+        }
+    }
+
+    // 2. Try direct file read (succeeds during current NSOpenPanel session or non-sandboxed paths)
+    NSError *directErr = nil;
+    NSData *directData = [NSData dataWithContentsOfURL:initialURL options:0 error:&directErr];
+    if (directData.length > 0) {
+        [self registerSecurityScopedBookmarkForFileURL:initialURL];
+        return directData;
+    }
+
+    // 3. Fallback to sandbox container cache copy (handles restarts if file was previously loaded without a bookmark)
+    NSString *cachePath = [self cachedFilePathForOriginalPath:path];
+    if (cachePath && [[NSFileManager defaultManager] isReadableFileAtPath:cachePath]) {
+        NSData *cachedData = [NSData dataWithContentsOfFile:cachePath];
+        if (cachedData.length > 0) {
+            return cachedData;
+        }
+    }
+
+    if (outError) {
+        *outError = directErr ?: [NSError errorWithDomain:NSCocoaErrorDomain
+                                                     code:NSFileReadNoPermissionError
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"沙盒无权直接读取该本地文件，请通过「选择本地 JSON…」授权"}];
+    }
+    return nil;
 }
 
 #pragma mark - Subscriptions Persistence
@@ -152,7 +266,6 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
             continue;
         }
 
-        // Line comment //
         if (c == '/' && i + 1 < len && [input characterAtIndex:i + 1] == '/') {
             i += 2;
             while (i < len) {
@@ -167,7 +280,6 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
             continue;
         }
 
-        // Block comment /* ... */
         if (c == '/' && i + 1 < len && [input characterAtIndex:i + 1] == '*') {
             i += 2;
             while (i + 1 < len) {
@@ -195,7 +307,6 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         return nil;
     }
 
-    // Fast path: standard JSON
     NSError *fastErr = nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:&fastErr];
     if (obj) {
@@ -211,12 +322,10 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         return nil;
     }
 
-    // Strip UTF-8 BOM if present
     if ([rawStr hasPrefix:@"\uFEFF"]) {
         rawStr = [rawStr substringFromIndex:1];
     }
 
-    // Support TVBox "**<base64>" obfuscated configs
     NSRange starRange = [rawStr rangeOfString:@"**"];
     if (starRange.location != NSNotFound && starRange.location < 64) {
         NSString *b64 = [[rawStr substringFromIndex:starRange.location + 2] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -247,6 +356,34 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         return;
     }
 
+    BOOL isLocalFile = ([trimmed hasPrefix:@"/"] || [trimmed hasPrefix:@"file://"]);
+
+    // If user pasted a direct MacCMS endpoint URL, construct a single-site config directly
+    if (!isLocalFile && ([trimmed containsString:@"api.php/provide/vod"] || [trimmed containsString:@"/provide/vod"])) {
+        NSURL *u = [NSURL URLWithString:trimmed];
+        MRTVBoxConfig *config = [[MRTVBoxConfig alloc] init];
+        config.sourceURL = trimmed;
+        config.title = u.host.length > 0 ? u.host : @"直连采集源";
+
+        MRTVBoxSite *directSite = [[MRTVBoxSite alloc] init];
+        directSite.key = config.title;
+        directSite.name = config.title;
+        directSite.type = 1;
+        directSite.api = trimmed;
+        directSite.searchable = YES;
+        config.sites = @[directSite];
+        config.repos = @[];
+        config.lives = @[];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.currentConfig = config;
+            self.currentSite = directSite;
+            [self saveSubscriptionWithName:config.title url:trimmed];
+            if (completion) completion(config, nil);
+        });
+        return;
+    }
+
     void (^handleData)(NSData *, NSError *) = ^(NSData *data, NSError *netErr) {
         if (netErr || data.length == 0) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -267,8 +404,8 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         NSDictionary *dict = (NSDictionary *)json;
         MRTVBoxConfig *config = [[MRTVBoxConfig alloc] init];
         config.sourceURL = trimmed;
-        NSURL *parsedURL = [NSURL URLWithString:trimmed];
-        config.title = parsedURL.host.length > 0 ? parsedURL.host : [trimmed lastPathComponent];
+        NSURL *parsedURL = isLocalFile ? [NSURL fileURLWithPath:trimmed] : [NSURL URLWithString:trimmed];
+        config.title = (!isLocalFile && parsedURL.host.length > 0) ? parsedURL.host : [trimmed lastPathComponent];
 
         // 1. Multi-repo (影视仓 urls)
         NSArray *rawUrls = dict[@"urls"];
@@ -308,7 +445,6 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
                 }
             }
         } else if ([dict[@"class"] isKindOfClass:[NSArray class]] || [dict[@"list"] isKindOfClass:[NSArray class]]) {
-            // Direct MacCMS JSON API URL pasted directly
             MRTVBoxSite *directSite = [[MRTVBoxSite alloc] init];
             directSite.key = @"direct_cms";
             directSite.name = config.title.length > 0 ? config.title : @"直连采集源";
@@ -341,7 +477,6 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
             self.currentConfig = config;
             [self saveSubscriptionWithName:config.title url:trimmed];
 
-            // Pick best default site (prefer JSON CMS site)
             NSString *lastSiteKey = [[NSUserDefaults standardUserDefaults] stringForKey:kAuraActiveSiteKey];
             MRTVBoxSite *chosen = nil;
             for (MRTVBoxSite *s in config.sites) {
@@ -367,15 +502,18 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
         });
     };
 
-    if ([trimmed hasPrefix:@"/"] || [trimmed hasPrefix:@"file://"]) {
+    if (isLocalFile) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSURL *fileURL = [trimmed hasPrefix:@"file://"] ? [NSURL URLWithString:trimmed] : [NSURL fileURLWithPath:trimmed];
             NSError *readErr = nil;
-            NSData *data = [NSData dataWithContentsOfURL:fileURL options:0 error:&readErr];
+            NSData *data = [self readLocalFileWithSandboxSupport:trimmed error:&readErr];
             handleData(data, readErr);
         });
     } else {
         NSURL *reqURL = [NSURL URLWithString:trimmed];
+        if (!reqURL) {
+            NSString *encoded = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLFragmentAllowedCharacterSet]];
+            reqURL = [NSURL URLWithString:encoded];
+        }
         if (!reqURL) {
             NSError *err = [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"URL 格式不正确"}];
             dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, err); });
@@ -392,7 +530,12 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
 
 - (NSURL *)buildAPIURLForSite:(MRTVBoxSite *)site params:(NSDictionary<NSString *, NSString *> *)params
 {
-    NSURLComponents *comps = [NSURLComponents componentsWithString:site.api];
+    NSString *apiStr = [site.api stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSURLComponents *comps = [NSURLComponents componentsWithString:apiStr];
+    if (!comps) {
+        NSString *encoded = [apiStr stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLFragmentAllowedCharacterSet]];
+        comps = [NSURLComponents componentsWithString:encoded];
+    }
     if (!comps) return nil;
     NSMutableArray<NSURLQueryItem *> *items = comps.queryItems ? [comps.queryItems mutableCopy] : [NSMutableArray array];
     for (NSString *k in params) {
@@ -411,20 +554,17 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
     }
 
     NSURL *listURL = [self buildAPIURLForSite:site params:@{@"ac": @"list"}];
-    NSURL *detailURL = [self buildAPIURLForSite:site params:@{@"ac": @"detail", @"pg": @"1"}];
+    NSURL *detailURL = [self buildAPIURLForSite:site params:@{@"ac": @"videolist", @"pg": @"1"}];
 
-    dispatch_group_t group = dispatch_group_create();
-    __block NSArray<MRTVBoxCategory *> *categories = @[];
-    __block NSArray<MRTVBoxVodItem *> *vods = @[];
-    __block NSError *lastError = nil;
+    // Fetch ac=list first, then ac=videolist sequentially to avoid anti-CC concurrent rate-limiting on MacCMS servers
+    [[self.session dataTaskWithURL:listURL completionHandler:^(NSData *listData, NSURLResponse *listResp, NSError *listError) {
+        NSMutableArray<MRTVBoxCategory *> *categories = [NSMutableArray array];
+        NSMutableArray<MRTVBoxVodItem *> *fallbackVods = [NSMutableArray array];
 
-    if (listURL) {
-        dispatch_group_enter(group);
-        [[self.session dataTaskWithURL:listURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (!error && data.length > 0) {
-                id json = [MRTVBoxSourceManager parseLenientJSONData:data error:nil];
-                if ([json isKindOfClass:[NSDictionary class]] && [json[@"class"] isKindOfClass:[NSArray class]]) {
-                    NSMutableArray<MRTVBoxCategory *> *cats = [NSMutableArray array];
+        if (!listError && listData.length > 0) {
+            id json = [MRTVBoxSourceManager parseLenientJSONData:listData error:nil];
+            if ([json isKindOfClass:[NSDictionary class]]) {
+                if ([json[@"class"] isKindOfClass:[NSArray class]]) {
                     for (id c in json[@"class"]) {
                         if (![c isKindOfClass:[NSDictionary class]]) continue;
                         MRTVBoxCategory *cat = [[MRTVBoxCategory alloc] init];
@@ -432,43 +572,62 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
                         cat.typeId = [tid isKindOfClass:[NSNumber class]] ? [(NSNumber *)tid stringValue] : ([tid isKindOfClass:[NSString class]] ? tid : @"");
                         cat.typeName = [c[@"type_name"] isKindOfClass:[NSString class]] ? c[@"type_name"] : @"";
                         if (cat.typeId.length > 0 && cat.typeName.length > 0) {
-                            [cats addObject:cat];
+                            [categories addObject:cat];
                         }
                     }
-                    categories = cats;
                 }
-            } else if (error) {
-                lastError = error;
-            }
-            dispatch_group_leave(group);
-        }] resume];
-    }
-
-    if (detailURL) {
-        dispatch_group_enter(group);
-        [[self.session dataTaskWithURL:detailURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (!error && data.length > 0) {
-                id json = [MRTVBoxSourceManager parseLenientJSONData:data error:nil];
-                if ([json isKindOfClass:[NSDictionary class]] && [json[@"list"] isKindOfClass:[NSArray class]]) {
-                    NSMutableArray<MRTVBoxVodItem *> *items = [NSMutableArray array];
+                if ([json[@"list"] isKindOfClass:[NSArray class]]) {
                     for (id v in json[@"list"]) {
-                        if (![v isKindOfClass:[NSDictionary class]]) continue;
-                        [items addObject:[MRTVBoxVodItem itemFromDictionary:v siteKey:site.key]];
+                        if ([v isKindOfClass:[NSDictionary class]]) {
+                            [fallbackVods addObject:[MRTVBoxVodItem itemFromDictionary:v siteKey:site.key]];
+                        }
                     }
-                    vods = items;
                 }
-            } else if (error) {
-                lastError = error;
             }
-            dispatch_group_leave(group);
-        }] resume];
-    }
-
-    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-        if (completion) {
-            completion(categories, vods, (categories.count == 0 && vods.count == 0) ? lastError : nil);
         }
-    });
+
+        [[self.session dataTaskWithURL:detailURL completionHandler:^(NSData *detailData, NSURLResponse *detailResp, NSError *detailError) {
+            NSMutableArray<MRTVBoxVodItem *> *vods = [NSMutableArray array];
+            if (!detailError && detailData.length > 0) {
+                id json = [MRTVBoxSourceManager parseLenientJSONData:detailData error:nil];
+                if ([json isKindOfClass:[NSDictionary class]]) {
+                    if (categories.count == 0 && [json[@"class"] isKindOfClass:[NSArray class]]) {
+                        for (id c in json[@"class"]) {
+                            if (![c isKindOfClass:[NSDictionary class]]) continue;
+                            MRTVBoxCategory *cat = [[MRTVBoxCategory alloc] init];
+                            id tid = c[@"type_id"];
+                            cat.typeId = [tid isKindOfClass:[NSNumber class]] ? [(NSNumber *)tid stringValue] : ([tid isKindOfClass:[NSString class]] ? tid : @"");
+                            cat.typeName = [c[@"type_name"] isKindOfClass:[NSString class]] ? c[@"type_name"] : @"";
+                            if (cat.typeId.length > 0 && cat.typeName.length > 0) {
+                                [categories addObject:cat];
+                            }
+                        }
+                    }
+                    if ([json[@"list"] isKindOfClass:[NSArray class]]) {
+                        for (id v in json[@"list"]) {
+                            if ([v isKindOfClass:[NSDictionary class]]) {
+                                [vods addObject:[MRTVBoxVodItem itemFromDictionary:v siteKey:site.key]];
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (vods.count == 0 && fallbackVods.count > 0) {
+                vods = fallbackVods;
+            }
+
+            NSError *finalErr = (categories.count == 0 && vods.count == 0)
+                ? (detailError ?: listError ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-11 userInfo:@{NSLocalizedDescriptionKey: @"站点未返回有效的 JSON 影片数据，可尝试切换其他站点"}])
+                : nil;
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) {
+                    completion(categories, vods, finalErr);
+                }
+            });
+        }] resume];
+    }] resume];
 }
 
 - (void)fetchCategory:(nullable NSString *)typeId site:(MRTVBoxSite *)site page:(NSInteger)page completion:(MRTVBoxVodListCompletion)completion
@@ -480,7 +639,7 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
     }
 
     NSMutableDictionary *params = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"ac": @"detail",
+        @"ac": @"videolist",
         @"pg": [NSString stringWithFormat:@"%ld", (long)MAX(1, page)]
     }];
     if (typeId.length > 0) {
@@ -526,7 +685,7 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
     }
 
     NSURL *url = [self buildAPIURLForSite:site params:@{
-        @"ac": @"detail",
+        @"ac": @"videolist",
         @"wd": keyword ?: @"",
         @"pg": [NSString stringWithFormat:@"%ld", (long)MAX(1, page)]
     }];
@@ -567,7 +726,7 @@ static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
     }
 
     NSURL *url = [self buildAPIURLForSite:site params:@{
-        @"ac": @"detail",
+        @"ac": @"videolist",
         @"ids": vodId
     }];
     [[self.session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {

@@ -11,6 +11,7 @@
 #import "MRTVBoxSourceManager.h"
 #import "MRSourceHubPosterItem.h"
 #import "MRSourceHubDetailViewController.h"
+#import <objc/runtime.h>
 
 static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHubPosterItem";
 
@@ -389,6 +390,12 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         [strongSelf setLoading:NO status:nil];
 
         if (error || !config) {
+            BOOL isLocalPath = ([urlString hasPrefix:@"/"] || [urlString hasPrefix:@"file://"]);
+            BOOL isPermissionDenied = ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoPermissionError);
+            if (isLocalPath && isPermissionDenied) {
+                [strongSelf promptReauthorizeLocalFileAtPath:urlString];
+                return;
+            }
             strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"加载失败：%@", error.localizedDescription ?: @"未知错误"];
             strongSelf.emptyStateView.hidden = (strongSelf.vodItems.count > 0);
             strongSelf.emptyTitleLabel.stringValue = @"源加载失败";
@@ -637,6 +644,39 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     }
 }
 
+- (void)promptReauthorizeLocalFileAtPath:(NSString *)rawPath
+{
+    NSURL *fileURL = [rawPath hasPrefix:@"file://"] ? [NSURL URLWithString:rawPath] : [NSURL fileURLWithPath:rawPath];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = [NSString stringWithFormat:@"macOS 沙盒需要一次性授权读取本地源「%@」（授权后重启将自动保持权限）", [fileURL lastPathComponent] ?: @"JSON"];
+    panel.prompt = @"授权并加载";
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    if (fileURL) {
+        panel.directoryURL = [fileURL URLByDeletingLastPathComponent];
+        panel.nameFieldStringValue = [fileURL lastPathComponent] ?: @"";
+    }
+    if ([panel runModal] == NSModalResponseOK && panel.URL) {
+        [[MRTVBoxSourceManager sharedManager] registerSecurityScopedBookmarkForFileURL:panel.URL];
+        [self loadConfigFromURL:panel.URL.path isSubRepo:NO];
+    } else {
+        self.statusLabel.stringValue = @"未授予本地文件读取权限";
+        self.emptyStateView.hidden = (self.vodItems.count > 0);
+        self.emptyTitleLabel.stringValue = @"需要本地文件授权";
+        self.emptySubLabel.stringValue = @"由于 macOS 沙盒限制，请点击「导入 / 配置 JSON 源」->「选择本地 JSON…」授权一次";
+    }
+}
+
+- (void)onHistoryPopUpChanged:(NSPopUpButton *)sender
+{
+    NSTextField *urlField = objc_getAssociatedObject(sender, "target_url_field");
+    NSString *histURL = sender.selectedItem.representedObject;
+    if (urlField && histURL.length > 0) {
+        urlField.stringValue = histURL;
+    }
+}
+
 - (void)onConfigSourceClicked:(id)sender
 {
     NSAlert *alert = [[NSAlert alloc] init];
@@ -662,6 +702,9 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         historyPopUp.lastItem.representedObject = entry[@"url"];
     }
     historyPopUp.enabled = (saved.count > 0);
+    historyPopUp.target = self;
+    historyPopUp.action = @selector(onHistoryPopUpChanged:);
+    objc_setAssociatedObject(historyPopUp, "target_url_field", urlField, OBJC_ASSOCIATION_ASSIGN);
     [accessory addSubview:historyPopUp];
 
     alert.accessoryView = accessory;
@@ -670,12 +713,6 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     NSModalResponse resp = [alert runModal];
     if (resp == NSAlertFirstButtonReturn) {
         NSString *chosenURL = [urlField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (historyPopUp.indexOfSelectedItem > 0) {
-            NSString *histURL = historyPopUp.selectedItem.representedObject;
-            if (histURL.length > 0 && [chosenURL isEqualToString:([MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"")]) {
-                chosenURL = histURL;
-            }
-        }
         if (chosenURL.length > 0) {
             [self loadConfigFromURL:chosenURL isSubRepo:NO];
         }
@@ -685,6 +722,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         panel.canChooseDirectories = NO;
         panel.allowsMultipleSelection = NO;
         if ([panel runModal] == NSModalResponseOK && panel.URL) {
+            [[MRTVBoxSourceManager sharedManager] registerSecurityScopedBookmarkForFileURL:panel.URL];
             [self loadConfigFromURL:panel.URL.path isSubRepo:NO];
         }
     }

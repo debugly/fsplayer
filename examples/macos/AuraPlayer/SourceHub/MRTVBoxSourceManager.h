@@ -29,6 +29,9 @@ typedef void (^MRTVBoxImageCompletion)(NSImage * _Nullable image);
 /// Preprocess TVBox JSON (strip UTF-8 BOM and // or /* */ comments outside string literals).
 + (nullable id)parseLenientJSONData:(NSData *)data error:(NSError * _Nullable * _Nullable)error;
 
+/// Register a security-scoped bookmark & sandbox cache for a user-selected local JSON file URL.
+- (void)registerSecurityScopedBookmarkForFileURL:(NSURL *)fileURL;
+
 /// Subscription persistence
 - (void)saveSubscriptionWithName:(NSString *)name url:(NSString *)url;
 - (void)removeSubscriptionWithURL:(NSString *)url;
