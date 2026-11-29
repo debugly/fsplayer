@@ -1,0 +1,782 @@
+//
+//  MRSourceHubViewController.m
+//  AuraPlayer
+//
+//  Created by Aura on 2026.
+//  Copyright © 2026 FSPlayer Mac. All rights reserved.
+//
+
+#import "MRSourceHubViewController.h"
+#import "MRTVBoxModels.h"
+#import "MRTVBoxSourceManager.h"
+#import "MRSourceHubPosterItem.h"
+#import "MRSourceHubDetailViewController.h"
+
+static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHubPosterItem";
+
+@interface MRSourceHubViewController () <NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate>
+
+// Top bar
+@property (nonatomic, strong) NSPopUpButton *repoPopUp;
+@property (nonatomic, strong) NSPopUpButton *sitePopUp;
+@property (nonatomic, strong) NSSearchField *searchField;
+@property (nonatomic, strong) NSButton *liveButton;
+@property (nonatomic, strong) NSButton *configButton;
+
+// Category bar
+@property (nonatomic, strong) NSScrollView *categoryScrollView;
+@property (nonatomic, strong) NSStackView *categoryStackView;
+@property (nonatomic, strong) NSMutableArray<NSButton *> *categoryButtons;
+
+// Poster wall
+@property (nonatomic, strong) NSScrollView *collectionScrollView;
+@property (nonatomic, strong) NSCollectionView *collectionView;
+@property (nonatomic, strong) NSView *emptyStateView;
+@property (nonatomic, strong) NSTextField *emptyTitleLabel;
+@property (nonatomic, strong) NSTextField *emptySubLabel;
+@property (nonatomic, strong) NSProgressIndicator *loadingSpinner;
+
+// Bottom pagination bar
+@property (nonatomic, strong) NSTextField *statusLabel;
+@property (nonatomic, strong) NSButton *prevPageBtn;
+@property (nonatomic, strong) NSTextField *pageLabel;
+@property (nonatomic, strong) NSButton *nextPageBtn;
+
+// State
+@property (nonatomic, copy) NSArray<MRTVBoxCategory *> *categories;
+@property (nonatomic, copy) NSArray<MRTVBoxVodItem *> *vodItems;
+@property (nonatomic, copy, nullable) NSString *selectedCategoryId;
+@property (nonatomic, copy, nullable) NSString *activeSearchKeyword;
+@property (nonatomic, assign) NSInteger currentPage;
+@property (nonatomic, assign) NSInteger totalPages;
+@property (nonatomic, copy) NSArray<MRTVBoxRepoItem *> *currentMultiRepos;
+
+@end
+
+@implementation MRSourceHubViewController
+
+- (instancetype)init
+{
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        self.title = @"Aura 影视仓";
+        _categories = @[];
+        _vodItems = @[];
+        _categoryButtons = [NSMutableArray array];
+        _currentPage = 1;
+        _totalPages = 1;
+    }
+    return self;
+}
+
+- (void)loadView
+{
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 980, 660)];
+    if (@available(macOS 10.14, *)) {
+        self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    }
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    [self setupLayout];
+    [self autoLoadLastSubscription];
+}
+
+#pragma mark - Layout (Yingshicang Style)
+
+- (void)setupLayout
+{
+    self.view.wantsLayer = YES;
+    self.view.layer.backgroundColor = [NSColor colorWithRed:0.07 green:0.08 blue:0.10 alpha:1.0].CGColor;
+
+    // 1. Top Header Bar
+    NSView *topBar = [[NSView alloc] init];
+    topBar.translatesAutoresizingMaskIntoConstraints = NO;
+    topBar.wantsLayer = YES;
+    topBar.layer.backgroundColor = [NSColor colorWithRed:0.10 green:0.11 blue:0.14 alpha:1.0].CGColor;
+    [self.view addSubview:topBar];
+
+    NSView *topBorder = [[NSView alloc] init];
+    topBorder.translatesAutoresizingMaskIntoConstraints = NO;
+    topBorder.wantsLayer = YES;
+    topBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.09].CGColor;
+    [topBar addSubview:topBorder];
+
+    NSTextField *brandLabel = [NSTextField labelWithString:@"影视仓"];
+    brandLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    brandLabel.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
+    brandLabel.textColor = [NSColor whiteColor];
+    [topBar addSubview:brandLabel];
+
+    self.repoPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.repoPopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    self.repoPopUp.controlSize = NSControlSizeSmall;
+    self.repoPopUp.target = self;
+    self.repoPopUp.action = @selector(onRepoChanged:);
+    self.repoPopUp.hidden = YES;
+    [topBar addSubview:self.repoPopUp];
+
+    self.sitePopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.sitePopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    self.sitePopUp.controlSize = NSControlSizeSmall;
+    self.sitePopUp.target = self;
+    self.sitePopUp.action = @selector(onSiteChanged:);
+    [self.sitePopUp addItemWithTitle:@"未配置站点"];
+    [topBar addSubview:self.sitePopUp];
+
+    self.searchField = [[NSSearchField alloc] init];
+    self.searchField.translatesAutoresizingMaskIntoConstraints = NO;
+    self.searchField.placeholderString = @"搜索影片名…";
+    self.searchField.controlSize = NSControlSizeSmall;
+    self.searchField.delegate = self;
+    self.searchField.target = self;
+    self.searchField.action = @selector(onSearchSubmitted:);
+    [topBar addSubview:self.searchField];
+
+    self.liveButton = [NSButton buttonWithTitle:@"直播" target:self action:@selector(onLiveClicked:)];
+    self.liveButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.liveButton.bezelStyle = NSBezelStyleRounded;
+    self.liveButton.controlSize = NSControlSizeSmall;
+    self.liveButton.enabled = NO;
+    [topBar addSubview:self.liveButton];
+
+    self.configButton = [NSButton buttonWithTitle:@"配置源" target:self action:@selector(onConfigSourceClicked:)];
+    self.configButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.configButton.bordered = NO;
+    self.configButton.wantsLayer = YES;
+    self.configButton.layer.cornerRadius = 6.0;
+    self.configButton.layer.backgroundColor = [NSColor controlAccentColor].CGColor;
+    self.configButton.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    self.configButton.contentTintColor = [NSColor whiteColor];
+    [topBar addSubview:self.configButton];
+
+    // 2. Category Bar
+    NSView *catBar = [[NSView alloc] init];
+    catBar.translatesAutoresizingMaskIntoConstraints = NO;
+    catBar.wantsLayer = YES;
+    catBar.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.03].CGColor;
+    [self.view addSubview:catBar];
+
+    self.categoryScrollView = [[NSScrollView alloc] init];
+    self.categoryScrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.categoryScrollView.borderType = NSNoBorder;
+    self.categoryScrollView.drawsBackground = NO;
+    self.categoryScrollView.hasHorizontalScroller = NO;
+    self.categoryScrollView.hasVerticalScroller = NO;
+    [catBar addSubview:self.categoryScrollView];
+
+    self.categoryStackView = [[NSStackView alloc] init];
+    self.categoryStackView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.categoryStackView.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    self.categoryStackView.alignment = NSLayoutAttributeCenterY;
+    self.categoryStackView.spacing = 8;
+    self.categoryStackView.edgeInsets = NSEdgeInsetsMake(0, 16, 0, 16);
+    self.categoryScrollView.documentView = self.categoryStackView;
+
+    // 3. Poster Collection View
+    NSCollectionViewFlowLayout *layout = [[NSCollectionViewFlowLayout alloc] init];
+    layout.itemSize = NSMakeSize(152, 242);
+    layout.minimumInteritemSpacing = 14;
+    layout.minimumLineSpacing = 16;
+    layout.sectionInset = NSEdgeInsetsMake(16, 18, 16, 18);
+
+    self.collectionView = [[NSCollectionView alloc] init];
+    self.collectionView.collectionViewLayout = layout;
+    self.collectionView.dataSource = self;
+    self.collectionView.delegate = self;
+    self.collectionView.backgroundColors = @[[NSColor clearColor]];
+    self.collectionView.selectable = YES;
+    [self.collectionView registerClass:[MRSourceHubPosterItem class] forItemWithIdentifier:kPosterItemIdentifier];
+
+    self.collectionScrollView = [[NSScrollView alloc] init];
+    self.collectionScrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.collectionScrollView.borderType = NSNoBorder;
+    self.collectionScrollView.drawsBackground = NO;
+    self.collectionScrollView.hasVerticalScroller = YES;
+    self.collectionScrollView.autohidesScrollers = YES;
+    self.collectionScrollView.documentView = self.collectionView;
+    [self.view addSubview:self.collectionScrollView];
+
+    // 4. Empty State Overlay
+    self.emptyStateView = [[NSView alloc] init];
+    self.emptyStateView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.emptyStateView];
+
+    self.emptyTitleLabel = [NSTextField labelWithString:@"尚未导入 JSON 影视源"];
+    self.emptyTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.emptyTitleLabel.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+    self.emptyTitleLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.9];
+    self.emptyTitleLabel.alignment = NSTextAlignmentCenter;
+    [self.emptyStateView addSubview:self.emptyTitleLabel];
+
+    self.emptySubLabel = [NSTextField wrappingLabelWithString:@"支持 TVBox 单仓 JSON、影视仓多仓 JSON（urls）、苹果 CMS JSON 接口及本地 .json 文件"];
+    self.emptySubLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.emptySubLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
+    self.emptySubLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.55];
+    self.emptySubLabel.alignment = NSTextAlignmentCenter;
+    [self.emptyStateView addSubview:self.emptySubLabel];
+
+    NSButton *emptyCTA = [NSButton buttonWithTitle:@"导入 / 配置 JSON 源" target:self action:@selector(onConfigSourceClicked:)];
+    emptyCTA.translatesAutoresizingMaskIntoConstraints = NO;
+    emptyCTA.bordered = NO;
+    emptyCTA.wantsLayer = YES;
+    emptyCTA.layer.cornerRadius = 8.0;
+    emptyCTA.layer.backgroundColor = [NSColor controlAccentColor].CGColor;
+    emptyCTA.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    emptyCTA.contentTintColor = [NSColor whiteColor];
+    [self.emptyStateView addSubview:emptyCTA];
+
+    self.loadingSpinner = [[NSProgressIndicator alloc] init];
+    self.loadingSpinner.translatesAutoresizingMaskIntoConstraints = NO;
+    self.loadingSpinner.style = NSProgressIndicatorStyleSpinning;
+    self.loadingSpinner.controlSize = NSControlSizeRegular;
+    self.loadingSpinner.displayedWhenStopped = NO;
+    [self.view addSubview:self.loadingSpinner];
+
+    // 5. Bottom Pagination Bar
+    NSView *bottomBar = [[NSView alloc] init];
+    bottomBar.translatesAutoresizingMaskIntoConstraints = NO;
+    bottomBar.wantsLayer = YES;
+    bottomBar.layer.backgroundColor = [NSColor colorWithRed:0.10 green:0.11 blue:0.14 alpha:1.0].CGColor;
+    [self.view addSubview:bottomBar];
+
+    self.statusLabel = [NSTextField labelWithString:@"就绪"];
+    self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+    self.statusLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.6];
+    self.statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [bottomBar addSubview:self.statusLabel];
+
+    self.prevPageBtn = [NSButton buttonWithTitle:@"上一页" target:self action:@selector(onPrevPage:)];
+    self.prevPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.prevPageBtn.bezelStyle = NSBezelStyleRounded;
+    self.prevPageBtn.controlSize = NSControlSizeSmall;
+    self.prevPageBtn.enabled = NO;
+    [bottomBar addSubview:self.prevPageBtn];
+
+    self.pageLabel = [NSTextField labelWithString:@"1 / 1"];
+    self.pageLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.pageLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
+    self.pageLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.85];
+    self.pageLabel.alignment = NSTextAlignmentCenter;
+    [bottomBar addSubview:self.pageLabel];
+
+    self.nextPageBtn = [NSButton buttonWithTitle:@"下一页" target:self action:@selector(onNextPage:)];
+    self.nextPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.nextPageBtn.bezelStyle = NSBezelStyleRounded;
+    self.nextPageBtn.controlSize = NSControlSizeSmall;
+    self.nextPageBtn.enabled = NO;
+    [bottomBar addSubview:self.nextPageBtn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        // Top bar
+        [topBar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [topBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [topBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [topBar.heightAnchor constraintEqualToConstant:54],
+
+        [topBorder.bottomAnchor constraintEqualToAnchor:topBar.bottomAnchor],
+        [topBorder.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor],
+        [topBorder.trailingAnchor constraintEqualToAnchor:topBar.trailingAnchor],
+        [topBorder.heightAnchor constraintEqualToConstant:0.5],
+
+        [brandLabel.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor constant:18],
+        [brandLabel.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+
+        [self.sitePopUp.leadingAnchor constraintEqualToAnchor:brandLabel.trailingAnchor constant:14],
+        [self.sitePopUp.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.sitePopUp.widthAnchor constraintGreaterThanOrEqualToConstant:150],
+        [self.sitePopUp.widthAnchor constraintLessThanOrEqualToConstant:220],
+
+        [self.repoPopUp.leadingAnchor constraintEqualToAnchor:self.sitePopUp.trailingAnchor constant:8],
+        [self.repoPopUp.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.repoPopUp.widthAnchor constraintLessThanOrEqualToConstant:150],
+
+        [self.configButton.trailingAnchor constraintEqualToAnchor:topBar.trailingAnchor constant:-18],
+        [self.configButton.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.configButton.widthAnchor constraintEqualToConstant:72],
+        [self.configButton.heightAnchor constraintEqualToConstant:26],
+
+        [self.liveButton.trailingAnchor constraintEqualToAnchor:self.configButton.leadingAnchor constant:-10],
+        [self.liveButton.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+
+        [self.searchField.trailingAnchor constraintEqualToAnchor:self.liveButton.leadingAnchor constant:-10],
+        [self.searchField.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.searchField.widthAnchor constraintEqualToConstant:190],
+
+        // Category bar
+        [catBar.topAnchor constraintEqualToAnchor:topBar.bottomAnchor],
+        [catBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [catBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [catBar.heightAnchor constraintEqualToConstant:42],
+
+        [self.categoryScrollView.topAnchor constraintEqualToAnchor:catBar.topAnchor],
+        [self.categoryScrollView.bottomAnchor constraintEqualToAnchor:catBar.bottomAnchor],
+        [self.categoryScrollView.leadingAnchor constraintEqualToAnchor:catBar.leadingAnchor],
+        [self.categoryScrollView.trailingAnchor constraintEqualToAnchor:catBar.trailingAnchor],
+        [self.categoryStackView.heightAnchor constraintEqualToAnchor:catBar.heightAnchor],
+
+        // Poster wall
+        [self.collectionScrollView.topAnchor constraintEqualToAnchor:catBar.bottomAnchor],
+        [self.collectionScrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.collectionScrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.collectionScrollView.bottomAnchor constraintEqualToAnchor:bottomBar.topAnchor],
+
+        // Empty state
+        [self.emptyStateView.centerXAnchor constraintEqualToAnchor:self.collectionScrollView.centerXAnchor],
+        [self.emptyStateView.centerYAnchor constraintEqualToAnchor:self.collectionScrollView.centerYAnchor],
+        [self.emptyStateView.widthAnchor constraintEqualToConstant:440],
+        [self.emptyStateView.heightAnchor constraintEqualToConstant:140],
+
+        [self.emptyTitleLabel.topAnchor constraintEqualToAnchor:self.emptyStateView.topAnchor],
+        [self.emptyTitleLabel.centerXAnchor constraintEqualToAnchor:self.emptyStateView.centerXAnchor],
+
+        [self.emptySubLabel.topAnchor constraintEqualToAnchor:self.emptyTitleLabel.bottomAnchor constant:8],
+        [self.emptySubLabel.leadingAnchor constraintEqualToAnchor:self.emptyStateView.leadingAnchor],
+        [self.emptySubLabel.trailingAnchor constraintEqualToAnchor:self.emptyStateView.trailingAnchor],
+
+        [emptyCTA.topAnchor constraintEqualToAnchor:self.emptySubLabel.bottomAnchor constant:18],
+        [emptyCTA.centerXAnchor constraintEqualToAnchor:self.emptyStateView.centerXAnchor],
+        [emptyCTA.widthAnchor constraintEqualToConstant:176],
+        [emptyCTA.heightAnchor constraintEqualToConstant:34],
+
+        [self.loadingSpinner.centerXAnchor constraintEqualToAnchor:self.collectionScrollView.centerXAnchor],
+        [self.loadingSpinner.centerYAnchor constraintEqualToAnchor:self.collectionScrollView.centerYAnchor],
+
+        // Bottom bar
+        [bottomBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [bottomBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [bottomBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [bottomBar.heightAnchor constraintEqualToConstant:40],
+
+        [self.statusLabel.leadingAnchor constraintEqualToAnchor:bottomBar.leadingAnchor constant:18],
+        [self.statusLabel.centerYAnchor constraintEqualToAnchor:bottomBar.centerYAnchor],
+        [self.statusLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.prevPageBtn.leadingAnchor constant:-16],
+
+        [self.nextPageBtn.trailingAnchor constraintEqualToAnchor:bottomBar.trailingAnchor constant:-18],
+        [self.nextPageBtn.centerYAnchor constraintEqualToAnchor:bottomBar.centerYAnchor],
+
+        [self.pageLabel.trailingAnchor constraintEqualToAnchor:self.nextPageBtn.leadingAnchor constant:-10],
+        [self.pageLabel.centerYAnchor constraintEqualToAnchor:bottomBar.centerYAnchor],
+        [self.pageLabel.widthAnchor constraintGreaterThanOrEqualToConstant:52],
+
+        [self.prevPageBtn.trailingAnchor constraintEqualToAnchor:self.pageLabel.leadingAnchor constant:-10],
+        [self.prevPageBtn.centerYAnchor constraintEqualToAnchor:bottomBar.centerYAnchor],
+    ]];
+}
+
+#pragma mark - Config & Data Loading
+
+- (void)autoLoadLastSubscription
+{
+    NSString *lastURL = [MRTVBoxSourceManager sharedManager].activeSubscriptionURL;
+    if (lastURL.length > 0) {
+        [self loadConfigFromURL:lastURL isSubRepo:NO];
+    } else {
+        self.emptyStateView.hidden = NO;
+    }
+}
+
+- (void)loadConfigFromURL:(NSString *)urlString isSubRepo:(BOOL)isSubRepo
+{
+    [self setLoading:YES status:[NSString stringWithFormat:@"正在加载源：%@", urlString]];
+    __weak typeof(self) weakSelf = self;
+    [[MRTVBoxSourceManager sharedManager] loadConfigFromURLString:urlString completion:^(MRTVBoxConfig * _Nullable config, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf setLoading:NO status:nil];
+
+        if (error || !config) {
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"加载失败：%@", error.localizedDescription ?: @"未知错误"];
+            strongSelf.emptyStateView.hidden = (strongSelf.vodItems.count > 0);
+            strongSelf.emptyTitleLabel.stringValue = @"源加载失败";
+            strongSelf.emptySubLabel.stringValue = error.localizedDescription ?: @"请检查网络或 JSON 格式后重试";
+            return;
+        }
+
+        // Handle multi-repo (影视仓 urls)
+        if (config.isMultiRepo && !isSubRepo) {
+            strongSelf.currentMultiRepos = config.repos;
+            [strongSelf.repoPopUp removeAllItems];
+            for (MRTVBoxRepoItem *r in config.repos) {
+                [strongSelf.repoPopUp addItemWithTitle:r.name];
+            }
+            strongSelf.repoPopUp.hidden = NO;
+            MRTVBoxRepoItem *firstRepo = config.repos.firstObject;
+            if (firstRepo) {
+                [strongSelf loadConfigFromURL:firstRepo.url isSubRepo:YES];
+            }
+            return;
+        }
+
+        if (!isSubRepo) {
+            strongSelf.currentMultiRepos = @[];
+            strongSelf.repoPopUp.hidden = YES;
+        }
+
+        // Populate site dropdown
+        [strongSelf.sitePopUp removeAllItems];
+        for (MRTVBoxSite *s in config.sites) {
+            NSString *label = s.isJSONSupported ? s.name : [NSString stringWithFormat:@"%@ (非JSON)", s.name];
+            [strongSelf.sitePopUp addItemWithTitle:label];
+        }
+        if (config.sites.count == 0) {
+            [strongSelf.sitePopUp addItemWithTitle:@"无可用站点"];
+        }
+
+        strongSelf.liveButton.enabled = (config.lives.count > 0);
+
+        MRTVBoxSite *activeSite = [MRTVBoxSourceManager sharedManager].currentSite;
+        if (activeSite) {
+            NSUInteger idx = [config.sites indexOfObject:activeSite];
+            if (idx != NSNotFound) {
+                [strongSelf.sitePopUp selectItemAtIndex:idx];
+            }
+            [strongSelf loadHomeForSite:activeSite];
+        } else {
+            strongSelf.statusLabel.stringValue = @"配置已加载，但未找到可解析站点";
+            strongSelf.emptyStateView.hidden = NO;
+        }
+    }];
+}
+
+- (void)loadHomeForSite:(MRTVBoxSite *)site
+{
+    self.selectedCategoryId = nil;
+    self.activeSearchKeyword = nil;
+    self.searchField.stringValue = @"";
+    self.currentPage = 1;
+    self.totalPages = 1;
+
+    [self setLoading:YES status:[NSString stringWithFormat:@"正在加载「%@」首页…", site.name]];
+    __weak typeof(self) weakSelf = self;
+    [[MRTVBoxSourceManager sharedManager] fetchHomeForSite:site completion:^(NSArray<MRTVBoxCategory *> *categories, NSArray<MRTVBoxVodItem *> *vods, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf setLoading:NO status:nil];
+
+        strongSelf.categories = categories;
+        strongSelf.vodItems = vods;
+        [strongSelf rebuildCategoryButtons];
+        [strongSelf.collectionView reloadData];
+        [strongSelf updatePaginationUI];
+
+        if (error && vods.count == 0) {
+            strongSelf.statusLabel.stringValue = error.localizedDescription;
+            strongSelf.emptyTitleLabel.stringValue = site.name;
+            strongSelf.emptySubLabel.stringValue = error.localizedDescription;
+            strongSelf.emptyStateView.hidden = NO;
+        } else {
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"当前站点：%@ · 共 %lu 部影片", site.name, (unsigned long)vods.count];
+            strongSelf.emptyStateView.hidden = (vods.count > 0);
+        }
+    }];
+}
+
+- (void)loadCurrentPage
+{
+    MRTVBoxSite *site = [MRTVBoxSourceManager sharedManager].currentSite;
+    if (!site) return;
+
+    __weak typeof(self) weakSelf = self;
+    if (self.activeSearchKeyword.length > 0) {
+        [self setLoading:YES status:[NSString stringWithFormat:@"正在搜索「%@」…", self.activeSearchKeyword]];
+        [[MRTVBoxSourceManager sharedManager] searchKeyword:self.activeSearchKeyword site:site page:self.currentPage completion:^(NSArray<MRTVBoxVodItem *> *vods, NSInteger pageCount, NSError * _Nullable error) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf setLoading:NO status:nil];
+            strongSelf.vodItems = vods;
+            strongSelf.totalPages = pageCount;
+            [strongSelf.collectionView reloadData];
+            [strongSelf updatePaginationUI];
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"搜索「%@」：找到 %lu 条结果", strongSelf.activeSearchKeyword, (unsigned long)vods.count];
+            strongSelf.emptyStateView.hidden = (vods.count > 0);
+            if (vods.count == 0) {
+                strongSelf.emptyTitleLabel.stringValue = @"未找到相关影片";
+                strongSelf.emptySubLabel.stringValue = @"可以尝试切换右上角站点或更换关键词";
+            }
+        }];
+    } else {
+        [self setLoading:YES status:[NSString stringWithFormat:@"正在加载第 %ld 页…", (long)self.currentPage]];
+        [[MRTVBoxSourceManager sharedManager] fetchCategory:self.selectedCategoryId site:site page:self.currentPage completion:^(NSArray<MRTVBoxVodItem *> *vods, NSInteger pageCount, NSError * _Nullable error) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf setLoading:NO status:nil];
+            strongSelf.vodItems = vods;
+            strongSelf.totalPages = pageCount;
+            [strongSelf.collectionView reloadData];
+            [strongSelf updatePaginationUI];
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"当前站点：%@ · 本页 %lu 部", site.name, (unsigned long)vods.count];
+            strongSelf.emptyStateView.hidden = (vods.count > 0);
+        }];
+    }
+}
+
+#pragma mark - Category Bar UI
+
+- (void)rebuildCategoryButtons
+{
+    for (NSView *sub in [self.categoryStackView.arrangedSubviews copy]) {
+        [self.categoryStackView removeArrangedSubview:sub];
+        [sub removeFromSuperview];
+    }
+    [self.categoryButtons removeAllObjects];
+
+    NSMutableArray<NSDictionary *> *tabs = [NSMutableArray arrayWithObject:@{@"id": @"", @"name": @"推荐"}];
+    for (MRTVBoxCategory *c in self.categories) {
+        [tabs addObject:@{@"id": c.typeId, @"name": c.typeName}];
+    }
+
+    for (NSUInteger i = 0; i < tabs.count; i++) {
+        NSString *title = tabs[i][@"name"];
+        NSButton *btn = [NSButton buttonWithTitle:title target:self action:@selector(onCategoryClicked:)];
+        btn.tag = (NSInteger)i;
+        btn.bordered = NO;
+        btn.wantsLayer = YES;
+        btn.layer.cornerRadius = 13.0;
+        btn.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        btn.translatesAutoresizingMaskIntoConstraints = NO;
+        [btn.heightAnchor constraintEqualToConstant:26].active = YES;
+        [btn.widthAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+        [self.categoryStackView addArrangedSubview:btn];
+        [self.categoryButtons addObject:btn];
+    }
+    [self updateCategoryHighlight];
+}
+
+- (void)updateCategoryHighlight
+{
+    for (NSUInteger i = 0; i < self.categoryButtons.count; i++) {
+        NSButton *btn = self.categoryButtons[i];
+        BOOL isSelected = NO;
+        if (i == 0 && self.selectedCategoryId.length == 0 && self.activeSearchKeyword.length == 0) {
+            isSelected = YES;
+        } else if (i > 0 && (i - 1) < self.categories.count) {
+            isSelected = [self.categories[i - 1].typeId isEqualToString:self.selectedCategoryId];
+        }
+        btn.layer.backgroundColor = isSelected
+            ? [NSColor controlAccentColor].CGColor
+            : [NSColor colorWithWhite:1.0 alpha:0.06].CGColor;
+        btn.contentTintColor = isSelected ? [NSColor whiteColor] : [NSColor colorWithWhite:1.0 alpha:0.78];
+    }
+}
+
+- (void)onCategoryClicked:(NSButton *)sender
+{
+    self.activeSearchKeyword = nil;
+    self.searchField.stringValue = @"";
+    self.currentPage = 1;
+    if (sender.tag == 0) {
+        self.selectedCategoryId = nil;
+    } else if ((sender.tag - 1) < (NSInteger)self.categories.count) {
+        self.selectedCategoryId = self.categories[sender.tag - 1].typeId;
+    }
+    [self updateCategoryHighlight];
+    [self loadCurrentPage];
+}
+
+#pragma mark - Actions
+
+- (void)onRepoChanged:(NSPopUpButton *)sender
+{
+    NSInteger idx = sender.indexOfSelectedItem;
+    if (idx >= 0 && idx < (NSInteger)self.currentMultiRepos.count) {
+        [self loadConfigFromURL:self.currentMultiRepos[idx].url isSubRepo:YES];
+    }
+}
+
+- (void)onSiteChanged:(NSPopUpButton *)sender
+{
+    MRTVBoxConfig *cfg = [MRTVBoxSourceManager sharedManager].currentConfig;
+    NSInteger idx = sender.indexOfSelectedItem;
+    if (cfg && idx >= 0 && idx < (NSInteger)cfg.sites.count) {
+        MRTVBoxSite *site = cfg.sites[idx];
+        [[MRTVBoxSourceManager sharedManager] selectSite:site];
+        [self loadHomeForSite:site];
+    }
+}
+
+- (void)onSearchSubmitted:(NSSearchField *)sender
+{
+    NSString *kw = [sender.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    self.activeSearchKeyword = kw.length > 0 ? kw : nil;
+    self.currentPage = 1;
+    [self updateCategoryHighlight];
+    [self loadCurrentPage];
+}
+
+- (void)onLiveClicked:(id)sender
+{
+    MRTVBoxConfig *cfg = [MRTVBoxSourceManager sharedManager].currentConfig;
+    if (cfg.lives.count == 0) return;
+
+    if (cfg.lives.count == 1) {
+        if (self.onOpenLive) {
+            self.onOpenLive(cfg.lives.firstObject.url);
+        }
+        return;
+    }
+
+    NSMenu *menu = [[NSMenu alloc] init];
+    for (MRTVBoxLiveSource *live in cfg.lives) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:live.name action:@selector(onSelectLiveMenuItem:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = live.url;
+        [menu addItem:item];
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, self.liveButton.bounds.size.height + 4) inView:self.liveButton];
+}
+
+- (void)onSelectLiveMenuItem:(NSMenuItem *)item
+{
+    NSString *url = item.representedObject;
+    if (url.length > 0 && self.onOpenLive) {
+        self.onOpenLive(url);
+    }
+}
+
+- (void)onConfigSourceClicked:(id)sender
+{
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"配置 TVBox / 影视仓 JSON 源";
+    alert.informativeText = @"输入远程 JSON 订阅链接（支持多仓 urls、单仓 sites 或苹果 CMS JSON API），或从本地导入 .json 文件：";
+    [alert addButtonWithTitle:@"确定并加载"];
+    [alert addButtonWithTitle:@"选择本地 JSON…"];
+    [alert addButtonWithTitle:@"取消"];
+
+    NSView *accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 68)];
+
+    NSTextField *urlField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 38, 420, 26)];
+    urlField.placeholderString = @"https://example.com/tvbox.json";
+    urlField.stringValue = [MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"";
+    [accessory addSubview:urlField];
+
+    NSArray<NSDictionary<NSString *, NSString *> *> *saved = [MRTVBoxSourceManager sharedManager].savedSubscriptions;
+    NSPopUpButton *historyPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 4, 420, 24) pullsDown:NO];
+    [historyPopUp addItemWithTitle:@"历史订阅源快速填入…"];
+    for (NSDictionary *entry in saved) {
+        NSString *label = [NSString stringWithFormat:@"%@  (%@)", entry[@"name"], entry[@"url"]];
+        [historyPopUp addItemWithTitle:label];
+        historyPopUp.lastItem.representedObject = entry[@"url"];
+    }
+    historyPopUp.enabled = (saved.count > 0);
+    [accessory addSubview:historyPopUp];
+
+    alert.accessoryView = accessory;
+    [alert.window setInitialFirstResponder:urlField];
+
+    NSModalResponse resp = [alert runModal];
+    if (resp == NSAlertFirstButtonReturn) {
+        NSString *chosenURL = [urlField.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (historyPopUp.indexOfSelectedItem > 0) {
+            NSString *histURL = historyPopUp.selectedItem.representedObject;
+            if (histURL.length > 0 && [chosenURL isEqualToString:([MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"")]) {
+                chosenURL = histURL;
+            }
+        }
+        if (chosenURL.length > 0) {
+            [self loadConfigFromURL:chosenURL isSubRepo:NO];
+        }
+    } else if (resp == NSAlertSecondButtonReturn) {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = NO;
+        panel.allowsMultipleSelection = NO;
+        if ([panel runModal] == NSModalResponseOK && panel.URL) {
+            [self loadConfigFromURL:panel.URL.path isSubRepo:NO];
+        }
+    }
+}
+
+- (void)onPrevPage:(id)sender
+{
+    if (self.currentPage > 1) {
+        self.currentPage--;
+        [self loadCurrentPage];
+    }
+}
+
+- (void)onNextPage:(id)sender
+{
+    if (self.currentPage < self.totalPages) {
+        self.currentPage++;
+        [self loadCurrentPage];
+    }
+}
+
+- (void)setLoading:(BOOL)loading status:(nullable NSString *)status
+{
+    if (loading) {
+        [self.loadingSpinner startAnimation:nil];
+        if (status.length > 0) self.statusLabel.stringValue = status;
+    } else {
+        [self.loadingSpinner stopAnimation:nil];
+    }
+}
+
+- (void)updatePaginationUI
+{
+    self.pageLabel.stringValue = [NSString stringWithFormat:@"%ld / %ld", (long)self.currentPage, (long)MAX(1, self.totalPages)];
+    self.prevPageBtn.enabled = (self.currentPage > 1);
+    self.nextPageBtn.enabled = (self.currentPage < self.totalPages);
+}
+
+#pragma mark - NSCollectionViewDataSource
+
+- (NSInteger)collectionView:(NSCollectionView *)collectionView numberOfItemsInSection:(NSInteger)section
+{
+    return self.vodItems.count;
+}
+
+- (NSCollectionViewItem *)collectionView:(NSCollectionView *)collectionView itemForRepresentedObjectAtIndexPath:(NSIndexPath *)indexPath
+{
+    MRSourceHubPosterItem *item = [collectionView makeItemWithIdentifier:kPosterItemIdentifier forIndexPath:indexPath];
+    if (indexPath.item < (NSInteger)self.vodItems.count) {
+        [item configureWithVodItem:self.vodItems[indexPath.item]];
+        __weak typeof(self) weakSelf = self;
+        item.onSelectItem = ^(MRTVBoxVodItem *vod) {
+            [weakSelf openDetailForVodItem:vod];
+        };
+    }
+    return item;
+}
+
+- (void)openDetailForVodItem:(MRTVBoxVodItem *)vod
+{
+    MRTVBoxSite *site = [MRTVBoxSourceManager sharedManager].currentSite;
+    if (!site) return;
+
+    MRSourceHubDetailViewController *detailVC = [[MRSourceHubDetailViewController alloc] initWithVodItem:vod site:site];
+    __weak typeof(self) weakSelf = self;
+    __weak typeof(detailVC) weakDetail = detailVC;
+    detailVC.onClose = ^{
+        if (weakDetail) {
+            [weakSelf dismissViewController:weakDetail];
+        }
+    };
+    detailVC.onPlayEpisode = ^(MRTVBoxVodItem *vodItem, MRTVBoxPlaySource *playSource, NSInteger episodeIndex) {
+        NSMutableArray<NSString *> *urls = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSDictionary *> *meta = [NSMutableDictionary dictionary];
+        for (MRTVBoxPlayEpisode *ep in playSource.episodes) {
+            [urls addObject:ep.url];
+            NSString *epTitle = [NSString stringWithFormat:@"%@ - %@", vodItem.vodName, ep.title];
+            meta[ep.url] = @{
+                @"title": epTitle,
+                @"logo": vodItem.vodPic ?: @"",
+                @"group": playSource.sourceName ?: @""
+            };
+        }
+        if (weakDetail) {
+            [weakSelf dismissViewController:weakDetail];
+        }
+        if (weakSelf.onPlayBatch && urls.count > 0) {
+            weakSelf.onPlayBatch(urls, meta, episodeIndex);
+        }
+    };
+
+    [self presentViewControllerAsSheet:detailVC];
+}
+
+@end
