@@ -79,7 +79,7 @@
 - (void)applicationWillFinishLaunching:(NSNotification *)notification
 {
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
-        @"NSTreatUnknownArgumentsAsOpen": @NO
+        @"NSTreatUnknownArgumentsAsOpen": @"NO"
     }];
 
     int a = 0x11223344;
