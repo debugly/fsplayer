@@ -28,6 +28,7 @@
 #import "MRCocoaBindingUserDefault.h"
 #import "MRM3UParser.h"
 #import "MRMediaItem.h"
+#import "MRSourceHubViewController.h"
 #import <objc/runtime.h>
 
 static NSString* lastPlayedKey = @"__lastPlayedKey";
@@ -145,6 +146,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 @property (nonatomic, strong) NSView *hoverTimePill;
 @property (nonatomic, strong) NSTextField *hoverTimeLb;
 @property (nonatomic, strong) NSLayoutConstraint *hoverTimeCenterXConstraint;
+
+@property (nonatomic, strong, nullable) NSWindow *sourceHubWindow;
+@property (nonatomic, strong, nullable) MRSourceHubViewController *sourceHubVC;
 
 @end
 
@@ -528,6 +532,18 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [self.playerSlider setContentHuggingPriority:50 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [self.playerSlider setContentCompressionResistancePriority:50 forOrientation:NSLayoutConstraintOrientationHorizontal];
     
+    MRHoverColorButton *sourceHubBtn = [[MRHoverColorButton alloc] init];
+    if (@available(macOS 11.0, *)) {
+        sourceHubBtn.image = [NSImage imageWithSystemSymbolName:@"tv" accessibilityDescription:@"影视仓"];
+    } else {
+        sourceHubBtn.image = [NSImage imageNamed:NSImageNameNetwork];
+    }
+    sourceHubBtn.toolTip = @"影视仓 / JSON 源";
+    [sourceHubBtn.widthAnchor constraintEqualToConstant:20].active = YES;
+    [sourceHubBtn.heightAnchor constraintEqualToConstant:20].active = YES;
+    sourceHubBtn.target = self;
+    sourceHubBtn.action = @selector(openSourceHubWindow:);
+
     MRHoverColorButton *playlistBtn = [[MRHoverColorButton alloc] init];
     if (@available(macOS 11.0, *)) {
         playlistBtn.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:nil];
@@ -563,7 +579,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     [self updatePlayPauseBtnState:YES];
     
-    NSStackView *rightPillStack = [NSStackView stackViewWithViews:@[playlistBtn, settingsBtn, self.fullscreenBtn]];
+    NSStackView *rightPillStack = [NSStackView stackViewWithViews:@[sourceHubBtn, playlistBtn, settingsBtn, self.fullscreenBtn]];
     rightPillStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     rightPillStack.alignment = NSLayoutAttributeCenterY;
     rightPillStack.spacing = 15;
@@ -1055,6 +1071,58 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 - (void)showPlayerSettingsSideBar
 {
     [self onToggleSettingsSideBar:nil];
+}
+
+#pragma mark - Source Hub (Yingshicang JSON Sources)
+
+- (void)openSourceHubWindow:(id)sender
+{
+    if (!self.sourceHubWindow) {
+        self.sourceHubVC = [[MRSourceHubViewController alloc] init];
+        __weakSelf__
+        self.sourceHubVC.onPlayBatch = ^(NSArray<NSString *> *urls, NSDictionary<NSString *, NSDictionary *> *metadata, NSInteger startIndex) {
+            __strongSelf__
+            if (urls.count == 0) return;
+            [self.playList removeAllObjects];
+            [self.playlistBookmarks removeAllObjects];
+            [self.playlistMeta removeAllObjects];
+            [self.playList addObjectsFromArray:urls];
+            if (metadata.count > 0) {
+                [self.playlistMeta addEntriesFromDictionary:metadata];
+            }
+            [self savePlaylist];
+            [self updatePlaylistView];
+
+            NSInteger targetIdx = (startIndex >= 0 && startIndex < (NSInteger)urls.count) ? startIndex : 0;
+            [self.view.window makeKeyAndOrderFront:nil];
+            [self playURL:urls[targetIdx]];
+        };
+        self.sourceHubVC.onOpenLive = ^(NSString *liveURL) {
+            __strongSelf__
+            if (liveURL.length == 0) return;
+            [self.view.window makeKeyAndOrderFront:nil];
+            NSDictionary *dic = @{@"links": @[liveURL]};
+            POST_NOTIFICATION(kPlayNetMovieNotificationName_G, self, dic);
+        };
+
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 980, 660)
+                                                    styleMask:mask
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        win.title = @"Aura 影视仓";
+        win.minSize = NSMakeSize(760, 520);
+        win.releasedWhenClosed = NO;
+        if (@available(macOS 10.14, *)) {
+            win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        }
+        win.contentViewController = self.sourceHubVC;
+        [win center];
+        self.sourceHubWindow = win;
+    }
+
+    [self.sourceHubWindow makeKeyAndOrderFront:sender];
+    [NSApp activateIgnoringOtherApps:YES];
 }
 
 - (void)presentSidebarWithType:(MRSidebarType)type

@@ -194,6 +194,14 @@
     [self.windowCtrl.window.contentViewController presentViewControllerAsModalWindow:inputVC];
 }
 
+- (IBAction)openSourceHub:(id)sender
+{
+    NSViewController *vc = self.windowCtrl.window.contentViewController;
+    if ([vc isKindOfClass:[MRRootViewController class]]) {
+        [(MRRootViewController *)vc openSourceHubWindow:sender];
+    }
+}
+
 - (IBAction)showPreferencesPanel:(id)sender
 {
     
