@@ -11,6 +11,112 @@
 #import "MRCocoaBindingUserDefault.h"
 #import <objc/runtime.h>
 
+static const CGFloat kSettingsPanelWidth = 320.0;
+static const CGFloat kSettingsPageInsetH = 14.0;
+static const CGFloat kSettingsCardInsetH = 12.0;
+
+@interface MRSettingsFlippedStackView : NSStackView
+@end
+
+@implementation MRSettingsFlippedStackView
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+
+@interface MRSettingsTabButton : NSButton
+@property (nonatomic, copy) NSString *symbolName;
+@property (nonatomic, copy) NSString *tabTitle;
+@property (nonatomic, strong) NSView *pillBackground;
+@property (nonatomic, strong) NSImageView *iconView;
+@property (nonatomic, strong) NSTextField *titleLabel;
+@property (nonatomic, assign) BOOL tabSelected;
+@end
+
+@implementation MRSettingsTabButton
+
+- (instancetype)initWithTitle:(NSString *)title symbolName:(NSString *)symbolName
+{
+    self = [super initWithFrame:NSZeroRect];
+    if (self) {
+        _tabTitle = [title copy];
+        _symbolName = [symbolName copy];
+        self.title = @"";
+        self.bordered = NO;
+        self.bezelStyle = NSBezelStyleRecessed;
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        self.wantsLayer = YES;
+        [self setupSubviews];
+    }
+    return self;
+}
+
+- (void)setupSubviews
+{
+    self.pillBackground = [[NSView alloc] init];
+    self.pillBackground.translatesAutoresizingMaskIntoConstraints = NO;
+    self.pillBackground.wantsLayer = YES;
+    self.pillBackground.layer.cornerRadius = 8.0;
+    self.pillBackground.layer.backgroundColor = [NSColor clearColor].CGColor;
+    [self addSubview:self.pillBackground];
+
+    self.iconView = [[NSImageView alloc] init];
+    self.iconView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.iconView.imageScaling = NSImageScaleProportionallyDown;
+    if (@available(macOS 11.0, *)) {
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+        NSImage *img = [[NSImage imageWithSystemSymbolName:self.symbolName accessibilityDescription:self.tabTitle] imageWithSymbolConfiguration:cfg];
+        img.template = YES;
+        self.iconView.image = img;
+    }
+    [self addSubview:self.iconView];
+
+    self.titleLabel = [NSTextField labelWithString:self.tabTitle];
+    self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.titleLabel.alignment = NSTextAlignmentCenter;
+    self.titleLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+    [self addSubview:self.titleLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.pillBackground.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:4],
+        [self.pillBackground.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-4],
+        [self.pillBackground.topAnchor constraintEqualToAnchor:self.topAnchor constant:4],
+        [self.pillBackground.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-4],
+
+        [self.iconView.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [self.iconView.topAnchor constraintEqualToAnchor:self.topAnchor constant:8],
+        [self.iconView.widthAnchor constraintEqualToConstant:18],
+        [self.iconView.heightAnchor constraintEqualToConstant:18],
+
+        [self.titleLabel.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [self.titleLabel.topAnchor constraintEqualToAnchor:self.iconView.bottomAnchor constant:3],
+        [self.titleLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:2],
+        [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-2],
+    ]];
+}
+
+- (void)setTabSelected:(BOOL)tabSelected
+{
+    _tabSelected = tabSelected;
+    NSColor *activeColor = [NSColor controlAccentColor];
+    NSColor *inactiveColor = [NSColor colorWithWhite:1.0 alpha:0.55];
+
+    if (@available(macOS 10.14, *)) {
+        self.iconView.contentTintColor = tabSelected ? activeColor : inactiveColor;
+    }
+    self.titleLabel.textColor = tabSelected ? [NSColor whiteColor] : inactiveColor;
+    self.titleLabel.font = [NSFont systemFontOfSize:10.5 weight:tabSelected ? NSFontWeightSemibold : NSFontWeightMedium];
+    self.pillBackground.layer.backgroundColor = tabSelected
+        ? [NSColor colorWithWhite:1.0 alpha:0.12].CGColor
+        : [NSColor clearColor].CGColor;
+    self.pillBackground.layer.borderWidth = tabSelected ? 0.5 : 0.0;
+    self.pillBackground.layer.borderColor = tabSelected
+        ? [NSColor colorWithWhite:1.0 alpha:0.18].CGColor
+        : [NSColor clearColor].CGColor;
+}
+
+@end
+
 static NSButton *MRCreateSwitch(void) {
     if (@available(macOS 10.15, *)) {
         NSSwitch *sw = [[NSSwitch alloc] init];
@@ -30,25 +136,22 @@ static NSButton *MRCreateSwitch(void) {
 
 @property (nonatomic, strong) NSScrollView *scrollView;
 
-// Private views and controllers
 @property (nonatomic, strong) NSView *bottomTabBar;
-@property (nonatomic, strong) NSButton *videoTabBtn;
-@property (nonatomic, strong) NSButton *audioTabBtn;
-@property (nonatomic, strong) NSButton *subtitleTabBtn;
-@property (nonatomic, strong) NSButton *moreTabBtn;
-@property (nonatomic, strong) NSArray<NSButton *> *tabButtons;
+@property (nonatomic, strong) MRSettingsTabButton *videoTabBtn;
+@property (nonatomic, strong) MRSettingsTabButton *audioTabBtn;
+@property (nonatomic, strong) MRSettingsTabButton *subtitleTabBtn;
+@property (nonatomic, strong) MRSettingsTabButton *moreTabBtn;
+@property (nonatomic, strong) NSArray<MRSettingsTabButton *> *tabButtons;
 
-@property (nonatomic, strong) NSStackView *videoDocView;
-@property (nonatomic, strong) NSStackView *audioDocView;
-@property (nonatomic, strong) NSStackView *subtitleDocView;
-@property (nonatomic, strong) NSStackView *moreDocView;
+@property (nonatomic, strong) MRSettingsFlippedStackView *videoDocView;
+@property (nonatomic, strong) MRSettingsFlippedStackView *audioDocView;
+@property (nonatomic, strong) MRSettingsFlippedStackView *subtitleDocView;
+@property (nonatomic, strong) MRSettingsFlippedStackView *moreDocView;
 
-// PopUp buttons (re-used tags and names)
 @property (nonatomic, strong) NSPopUpButton *subtitlePopUpBtn;
 @property (nonatomic, strong) NSPopUpButton *audioPopUpBtn;
 @property (nonatomic, strong) NSPopUpButton *videoPopUpBtn;
 
-// Callbacks (reused from legacy)
 @property (nonatomic, copy) MRPlayerSettingsCloseStreamBlock closeCurrentStream;
 @property (nonatomic, copy) MRPlayerSettingsExchangeStreamBlock exchangeSelectedStream;
 @property (nonatomic, copy) dispatch_block_t captureShot;
@@ -62,7 +165,10 @@ static NSButton *MRCreateSwitch(void) {
 
 - (void)loadView
 {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 600)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSettingsPanelWidth, 600)];
+    if (@available(macOS 10.14, *)) {
+        self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    }
 }
 
 - (void)viewDidLoad
@@ -76,7 +182,7 @@ static NSButton *MRCreateSwitch(void) {
 
 - (void)setupViewLayout
 {
-    // 1. Background Blur (Glassmorphism)
+    // 1. Glassmorphic Dark HUD Background
     NSVisualEffectView *vibrantView = [[NSVisualEffectView alloc] initWithFrame:self.view.bounds];
     vibrantView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     vibrantView.material = NSVisualEffectMaterialHUDWindow;
@@ -84,55 +190,49 @@ static NSButton *MRCreateSwitch(void) {
     vibrantView.state = NSVisualEffectStateActive;
     [self.view addSubview:vibrantView];
 
+    // Subtle left hairline border separating panel from video
+    NSView *leftBorder = [[NSView alloc] init];
+    leftBorder.translatesAutoresizingMaskIntoConstraints = NO;
+    leftBorder.wantsLayer = YES;
+    leftBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.12].CGColor;
+    [self.view addSubview:leftBorder];
+
     // 2. Bottom Fixed Tab Bar Container
     self.bottomTabBar = [[NSView alloc] init];
     self.bottomTabBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.bottomTabBar.wantsLayer = YES;
-    self.bottomTabBar.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.2].CGColor;
+    self.bottomTabBar.layer.backgroundColor = [NSColor colorWithWhite:0.05 alpha:0.42].CGColor;
     [self.view addSubview:self.bottomTabBar];
 
-    // Bottom tab bar top border separator
     NSView *bottomBorder = [[NSView alloc] init];
     bottomBorder.translatesAutoresizingMaskIntoConstraints = NO;
     bottomBorder.wantsLayer = YES;
     bottomBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.12].CGColor;
     [self.bottomTabBar addSubview:bottomBorder];
 
-    // 3. Tab Buttons
-    self.videoTabBtn = [[NSButton alloc] init];
-    self.videoTabBtn.title = @"视频";
-    self.videoTabBtn.bordered = NO;
+    // 3. Tab Buttons with SF Symbols
+    self.videoTabBtn = [[MRSettingsTabButton alloc] initWithTitle:@"视频" symbolName:@"film"];
     self.videoTabBtn.target = self;
     self.videoTabBtn.action = @selector(onTabClicked:);
-    self.videoTabBtn.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.audioTabBtn = [[NSButton alloc] init];
-    self.audioTabBtn.title = @"音频";
-    self.audioTabBtn.bordered = NO;
+    self.audioTabBtn = [[MRSettingsTabButton alloc] initWithTitle:@"音频" symbolName:@"speaker.wave.2"];
     self.audioTabBtn.target = self;
     self.audioTabBtn.action = @selector(onTabClicked:);
-    self.audioTabBtn.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.subtitleTabBtn = [[NSButton alloc] init];
-    self.subtitleTabBtn.title = @"字幕";
-    self.subtitleTabBtn.bordered = NO;
+    self.subtitleTabBtn = [[MRSettingsTabButton alloc] initWithTitle:@"字幕" symbolName:@"captions.bubble"];
     self.subtitleTabBtn.target = self;
     self.subtitleTabBtn.action = @selector(onTabClicked:);
-    self.subtitleTabBtn.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.moreTabBtn = [[NSButton alloc] init];
-    self.moreTabBtn.title = @"更多";
-    self.moreTabBtn.bordered = NO;
+    self.moreTabBtn = [[MRSettingsTabButton alloc] initWithTitle:@"更多" symbolName:@"slider.horizontal.3"];
     self.moreTabBtn.target = self;
     self.moreTabBtn.action = @selector(onTabClicked:);
-    self.moreTabBtn.translatesAutoresizingMaskIntoConstraints = NO;
 
     self.tabButtons = @[self.videoTabBtn, self.audioTabBtn, self.subtitleTabBtn, self.moreTabBtn];
 
     NSStackView *tabsStack = [[NSStackView alloc] init];
     tabsStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     tabsStack.distribution = NSStackViewDistributionFillEqually;
-    tabsStack.spacing = 0;
+    tabsStack.spacing = 2;
     tabsStack.translatesAutoresizingMaskIntoConstraints = NO;
     for (NSView *btn in self.tabButtons) {
         [tabsStack addArrangedSubview:btn];
@@ -146,33 +246,34 @@ static NSButton *MRCreateSwitch(void) {
     self.scrollView.hasHorizontalScroller = NO;
     self.scrollView.hasVerticalScroller = YES;
     self.scrollView.autohidesScrollers = YES;
+    self.scrollView.scrollerStyle = NSScrollerStyleOverlay;
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.scrollView];
 
-    // Align content constraints
     [NSLayoutConstraint activateConstraints:@[
-        // Scrollview at the top
+        [leftBorder.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [leftBorder.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [leftBorder.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [leftBorder.widthAnchor constraintEqualToConstant:1.0],
+
         [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.scrollView.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor],
 
-        // Bottom fixed tab bar at bottom
         [self.bottomTabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.bottomTabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.bottomTabBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.bottomTabBar.heightAnchor constraintEqualToConstant:54],
+        [self.bottomTabBar.heightAnchor constraintEqualToConstant:58],
 
-        // Tab bar separator
         [bottomBorder.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor],
         [bottomBorder.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor],
         [bottomBorder.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor],
-        [bottomBorder.heightAnchor constraintEqualToConstant:1],
+        [bottomBorder.heightAnchor constraintEqualToConstant:0.5],
 
-        // Tab stack centering
-        [tabsStack.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor constant:4],
-        [tabsStack.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor],
-        [tabsStack.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor],
+        [tabsStack.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor constant:2],
+        [tabsStack.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor constant:6],
+        [tabsStack.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor constant:-6],
         [tabsStack.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.bottomAnchor constant:-4]
     ]];
 
@@ -192,20 +293,19 @@ static NSButton *MRCreateSwitch(void) {
     self.subtitlePopUpBtn.target = self;
     self.subtitlePopUpBtn.action = @selector(onSelectTrack:);
 
-    // 6. Build the Four Pages (as NSStackViews)
+    // 6. Build the Four Pages
     [self buildVideoPage];
     [self buildAudioPage];
     [self buildSubtitlePage];
     [self buildMorePage];
 
-    // Default to the first page (Video)
     [self onTabClicked:self.videoTabBtn];
 }
 
-- (void)onTabClicked:(NSButton *)sender
+- (void)onTabClicked:(MRSettingsTabButton *)sender
 {
-    for (NSButton *btn in self.tabButtons) {
-        [self setButton:btn selected:(btn == sender)];
+    for (MRSettingsTabButton *btn in self.tabButtons) {
+        btn.tabSelected = (btn == sender);
     }
 
     NSView *selectedDoc = nil;
@@ -222,44 +322,146 @@ static NSButton *MRCreateSwitch(void) {
     if (selectedDoc) {
         self.scrollView.documentView = selectedDoc;
         [selectedDoc.widthAnchor constraintEqualToAnchor:self.scrollView.contentView.widthAnchor].active = YES;
-        
-        // Force Auto Layout to compute the new frame sizes immediately
         [self.scrollView layoutSubtreeIfNeeded];
-        
-        // Scroll to the top of the non-flipped page (top of bounds is height - clipViewHeight)
-        CGFloat documentHeight = selectedDoc.bounds.size.height > 0 ? selectedDoc.bounds.size.height : selectedDoc.frame.size.height;
-        CGFloat clipViewHeight = self.scrollView.contentView.bounds.size.height;
-        CGFloat targetY = MAX(0, documentHeight - clipViewHeight);
-        
-        [self.scrollView.contentView scrollToPoint:NSMakePoint(0, targetY)];
+        [self.scrollView.contentView scrollToPoint:NSZeroPoint];
         [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
     }
 }
 
-- (void)setButton:(NSButton *)button selected:(BOOL)selected
+#pragma mark - Unified Card & Control Builders
+
+- (MRSettingsFlippedStackView *)createPageStackView
 {
-    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-    style.alignment = NSTextAlignmentCenter;
-
-    NSDictionary *attrs = @{
-        NSForegroundColorAttributeName: selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor],
-        NSFontAttributeName: [NSFont systemFontOfSize:12 weight:selected ? NSFontWeightBold : NSFontWeightRegular],
-        NSParagraphStyleAttributeName: style
-    };
-
-    button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title attributes:attrs];
+    MRSettingsFlippedStackView *stack = [[MRSettingsFlippedStackView alloc] init];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = 10;
+    stack.edgeInsets = NSEdgeInsetsMake(18, kSettingsPageInsetH, 18, kSettingsPageInsetH);
+    return stack;
 }
 
-#pragma mark - Page Construction Helper Methods
+- (NSView *)createSectionHeaderWithTitle:(NSString *)title symbol:(nullable NSString *)symbol actionTitle:(nullable NSString *)actionTitle action:(nullable SEL)action
+{
+    NSView *header = [[NSView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [header.heightAnchor constraintEqualToConstant:22].active = YES;
 
-- (NSTextField *)createLabelWithText:(NSString *)text
+    NSView *leadingAnchorView = nil;
+    if (symbol.length > 0) {
+        if (@available(macOS 11.0, *)) {
+            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:11.5 weight:NSFontWeightSemibold];
+            NSImage *img = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title] imageWithSymbolConfiguration:cfg];
+            img.template = YES;
+            NSImageView *icon = [[NSImageView alloc] init];
+            icon.translatesAutoresizingMaskIntoConstraints = NO;
+            icon.image = img;
+            icon.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.65];
+            [header addSubview:icon];
+            [NSLayoutConstraint activateConstraints:@[
+                [icon.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:4],
+                [icon.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+                [icon.widthAnchor constraintEqualToConstant:14],
+                [icon.heightAnchor constraintEqualToConstant:14]
+            ]];
+            leadingAnchorView = icon;
+        }
+    }
+
+    NSTextField *lbl = [NSTextField labelWithString:title];
+    lbl.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    lbl.textColor = [NSColor colorWithWhite:1.0 alpha:0.72];
+    lbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:lbl];
+
+    if (leadingAnchorView) {
+        [lbl.leadingAnchor constraintEqualToAnchor:leadingAnchorView.trailingAnchor constant:6].active = YES;
+    } else {
+        [lbl.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:4].active = YES;
+    }
+    [lbl.centerYAnchor constraintEqualToAnchor:header.centerYAnchor].active = YES;
+
+    if (actionTitle.length > 0 && action != nil) {
+        NSButton *btn = [NSButton buttonWithTitle:actionTitle target:self action:action];
+        btn.bordered = NO;
+        btn.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+        btn.contentTintColor = [NSColor controlAccentColor];
+        btn.translatesAutoresizingMaskIntoConstraints = NO;
+        [header addSubview:btn];
+        [NSLayoutConstraint activateConstraints:@[
+            [btn.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-4],
+            [btn.centerYAnchor constraintEqualToAnchor:header.centerYAnchor]
+        ]];
+    }
+
+    return header;
+}
+
+- (NSView *)createCardWithRows:(NSArray<NSView *> *)rows
+{
+    NSView *card = [[NSView alloc] init];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.wantsLayer = YES;
+    card.layer.cornerRadius = 11.0;
+    card.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.065].CGColor;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.13].CGColor;
+
+    NSStackView *cardStack = [[NSStackView alloc] init];
+    cardStack.translatesAutoresizingMaskIntoConstraints = NO;
+    cardStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    cardStack.alignment = NSLayoutAttributeLeading;
+    cardStack.spacing = 0;
+    cardStack.edgeInsets = NSEdgeInsetsMake(2, kSettingsCardInsetH, 2, kSettingsCardInsetH);
+    [card addSubview:cardStack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [cardStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
+        [cardStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
+        [cardStack.topAnchor constraintEqualToAnchor:card.topAnchor],
+        [cardStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
+    ]];
+
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        NSView *row = rows[i];
+        [cardStack addArrangedSubview:row];
+        [row.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-(kSettingsCardInsetH * 2)].active = YES;
+
+        if (i + 1 < rows.count) {
+            NSView *sep = [[NSView alloc] init];
+            sep.translatesAutoresizingMaskIntoConstraints = NO;
+            sep.wantsLayer = YES;
+            sep.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.08].CGColor;
+            [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+            [cardStack addArrangedSubview:sep];
+            [sep.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-(kSettingsCardInsetH * 2)].active = YES;
+        }
+    }
+
+    return card;
+}
+
+- (void)addSectionToPage:(NSStackView *)page title:(NSString *)title symbol:(nullable NSString *)symbol actionTitle:(nullable NSString *)actionTitle action:(nullable SEL)action cardRows:(NSArray<NSView *> *)rows
+{
+    NSView *header = [self createSectionHeaderWithTitle:title symbol:symbol actionTitle:actionTitle action:action];
+    [page addArrangedSubview:header];
+    [header.widthAnchor constraintEqualToAnchor:page.widthAnchor constant:-(kSettingsPageInsetH * 2)].active = YES;
+
+    NSView *card = [self createCardWithRows:rows];
+    [page addArrangedSubview:card];
+    [card.widthAnchor constraintEqualToAnchor:page.widthAnchor constant:-(kSettingsPageInsetH * 2)].active = YES;
+
+    [page setCustomSpacing:5 afterView:header];
+    [page setCustomSpacing:14 afterView:card];
+}
+
+- (NSTextField *)createRowTitleLabel:(NSString *)text
 {
     NSTextField *label = [NSTextField labelWithString:text];
-    label.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    label.textColor = [NSColor secondaryLabelColor];
-    label.alignment = NSTextAlignmentRight;
+    label.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
+    label.textColor = [NSColor colorWithWhite:1.0 alpha:0.92];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    [label.widthAnchor constraintEqualToConstant:85].active = YES;
+    [label setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     return label;
 }
 
@@ -267,9 +469,9 @@ static NSButton *MRCreateSwitch(void) {
 {
     NSView *row = [[NSView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:24].active = YES;
+    [row.heightAnchor constraintEqualToConstant:36].active = YES;
 
-    NSTextField *lbl = [self createLabelWithText:labelTitle];
+    NSTextField *lbl = [self createRowTitleLabel:labelTitle];
     [row addSubview:lbl];
 
     popUp.controlSize = NSControlSizeSmall;
@@ -280,9 +482,10 @@ static NSButton *MRCreateSwitch(void) {
         [lbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
         [lbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
 
-        [popUp.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8],
+        [popUp.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
         [popUp.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [popUp.widthAnchor constraintEqualToConstant:190],
+        [popUp.leadingAnchor constraintGreaterThanOrEqualToAnchor:lbl.trailingAnchor constant:10],
+        [popUp.widthAnchor constraintEqualToConstant:168]
     ]];
 
     return row;
@@ -293,7 +496,6 @@ static NSButton *MRCreateSwitch(void) {
     NSSegmentedControl *seg = [NSSegmentedControl segmentedControlWithLabels:items trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
     seg.controlSize = NSControlSizeSmall;
     seg.translatesAutoresizingMaskIntoConstraints = NO;
-    [seg.widthAnchor constraintEqualToConstant:190].active = YES;
 
     [seg bind:@"selectedTag"
        toObject:[NSUserDefaultsController sharedUserDefaultsController]
@@ -312,9 +514,9 @@ static NSButton *MRCreateSwitch(void) {
 {
     NSView *row = [[NSView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:24].active = YES;
+    [row.heightAnchor constraintEqualToConstant:36].active = YES;
 
-    NSTextField *lbl = [self createLabelWithText:labelTitle];
+    NSTextField *lbl = [self createRowTitleLabel:labelTitle];
     [row addSubview:lbl];
     [row addSubview:seg];
 
@@ -322,57 +524,88 @@ static NSButton *MRCreateSwitch(void) {
         [lbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
         [lbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
 
-        [seg.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8],
-        [seg.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+        [seg.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [seg.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [seg.leadingAnchor constraintGreaterThanOrEqualToAnchor:lbl.trailingAnchor constant:8]
     ]];
 
     return row;
 }
 
-- (NSView *)createCheckboxRowWithLabel:(NSString *)labelTitle checkbox:(NSButton *)check
+- (NSView *)createSwitchRowWithLabel:(NSString *)labelTitle toggle:(NSButton *)toggle
 {
     NSView *row = [[NSView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:24].active = YES;
+    [row.heightAnchor constraintEqualToConstant:36].active = YES;
 
-    NSTextField *lbl = [self createLabelWithText:labelTitle];
+    NSTextField *lbl = [self createRowTitleLabel:labelTitle];
     [row addSubview:lbl];
-    [row addSubview:check];
+    [row addSubview:toggle];
 
     [NSLayoutConstraint activateConstraints:@[
         [lbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
         [lbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
 
-        [check.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8],
-        [check.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+        [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [toggle.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
     ]];
 
     return row;
 }
 
-- (NSButton *)createCheckboxWithTitle:(NSString *)title defaultKey:(NSString *)key
+- (NSView *)createBoundSwitchRowWithLabel:(NSString *)labelTitle defaultKey:(NSString *)keyPath toolTip:(nullable NSString *)toolTip
 {
-    NSButton *btn = [NSButton checkboxWithTitle:title target:nil action:nil];
-    btn.font = [NSFont systemFontOfSize:11];
-    btn.controlSize = NSControlSizeSmall;
-    btn.translatesAutoresizingMaskIntoConstraints = NO;
-
-    [btn bind:NSValueBinding
-     toObject:[NSUserDefaultsController sharedUserDefaultsController]
-  withKeyPath:[NSString stringWithFormat:@"values.%@", key]
-      options:nil];
-
-    return btn;
+    NSButton *toggle = MRCreateSwitch();
+    if (toolTip.length > 0) {
+        toggle.toolTip = toolTip;
+    }
+    [toggle bind:NSValueBinding
+        toObject:[NSUserDefaultsController sharedUserDefaultsController]
+     withKeyPath:[NSString stringWithFormat:@"values.%@", keyPath]
+         options:nil];
+    return [self createSwitchRowWithLabel:labelTitle toggle:toggle];
 }
 
 - (NSView *)createSliderRowWithLabel:(NSString *)labelTitle defaultKey:(NSString *)key min:(double)minValue max:(double)maxValue defaultValue:(double)defValue format:(NSString *)format
 {
     NSView *row = [[NSView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:24].active = YES;
+    [row.heightAnchor constraintEqualToConstant:52].active = YES;
 
-    NSTextField *lbl = [self createLabelWithText:labelTitle];
+    NSTextField *lbl = [self createRowTitleLabel:labelTitle];
     [row addSubview:lbl];
+
+    // Monospaced value badge
+    NSView *valBg = [[NSView alloc] init];
+    valBg.translatesAutoresizingMaskIntoConstraints = NO;
+    valBg.wantsLayer = YES;
+    valBg.layer.cornerRadius = 5.0;
+    valBg.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.08].CGColor;
+    [row addSubview:valBg];
+
+    NSTextField *valLbl = [NSTextField labelWithString:@""];
+    valLbl.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+    valLbl.textColor = [NSColor colorWithWhite:1.0 alpha:0.88];
+    valLbl.alignment = NSTextAlignmentCenter;
+    valLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [valBg addSubview:valLbl];
+
+    NSButton *resetBtn = [[NSButton alloc] init];
+    resetBtn.bezelStyle = NSBezelStyleRecessed;
+    resetBtn.controlSize = NSControlSizeMini;
+    resetBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    resetBtn.bordered = NO;
+    resetBtn.toolTip = @"重置为默认值";
+    if (@available(macOS 11.0, *)) {
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:10.5 weight:NSFontWeightMedium];
+        NSImage *img = [[NSImage imageWithSystemSymbolName:@"arrow.counterclockwise" accessibilityDescription:@"重置"] imageWithSymbolConfiguration:cfg];
+        img.template = YES;
+        resetBtn.image = img;
+        resetBtn.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.55];
+    } else {
+        resetBtn.title = @"↺";
+    }
+    [row addSubview:resetBtn];
 
     NSSlider *slider = [[NSSlider alloc] init];
     slider.controlSize = NSControlSizeMini;
@@ -381,38 +614,19 @@ static NSButton *MRCreateSwitch(void) {
     slider.translatesAutoresizingMaskIntoConstraints = NO;
     [row addSubview:slider];
 
-    NSTextField *valLbl = [NSTextField labelWithString:@""];
-    valLbl.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
-    valLbl.textColor = [NSColor secondaryLabelColor];
-    valLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    [row addSubview:valLbl];
-
-    // Reset button
-    NSButton *resetBtn = [[NSButton alloc] init];
-    resetBtn.bezelStyle = NSBezelStyleRecessed;
-    resetBtn.controlSize = NSControlSizeMini;
-    resetBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    resetBtn.bordered = NO;
-    if (@available(macOS 11.0, *)) {
-        resetBtn.image = [NSImage imageWithSystemSymbolName:@"arrow.clockwise" accessibilityDescription:nil];
-    } else {
-        resetBtn.title = @"↺";
-    }
-    [row addSubview:resetBtn];
-
-    // Bind slider
     [slider bind:NSValueBinding
         toObject:[NSUserDefaultsController sharedUserDefaultsController]
      withKeyPath:[NSString stringWithFormat:@"values.%@", key]
          options:nil];
 
-    // Observe changes to update text
+    __weak NSTextField *weakValLbl = valLbl;
     [[MRCocoaBindingUserDefault sharedDefault] onChange:^(id _Nonnull val, BOOL * _Nonnull r) {
         double dVal = [val doubleValue];
-        valLbl.stringValue = [NSString stringWithFormat:format, dVal];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            weakValLbl.stringValue = [NSString stringWithFormat:format, dVal];
+        });
     } forKey:key init:YES];
 
-    // Setup reset
     resetBtn.target = self;
     resetBtn.action = @selector(onResetSliderRow:);
     objc_setAssociatedObject(resetBtn, "reset_key", key, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -420,20 +634,24 @@ static NSButton *MRCreateSwitch(void) {
 
     [NSLayoutConstraint activateConstraints:@[
         [lbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-        [lbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [lbl.topAnchor constraintEqualToAnchor:row.topAnchor constant:7],
 
-        [slider.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8],
-        [slider.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [slider.widthAnchor constraintEqualToConstant:105],
+        [resetBtn.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [resetBtn.centerYAnchor constraintEqualToAnchor:lbl.centerYAnchor],
+        [resetBtn.widthAnchor constraintEqualToConstant:18],
+        [resetBtn.heightAnchor constraintEqualToConstant:18],
 
-        [valLbl.leadingAnchor constraintEqualToAnchor:slider.trailingAnchor constant:6],
-        [valLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [valLbl.widthAnchor constraintEqualToConstant:35],
+        [valBg.trailingAnchor constraintEqualToAnchor:resetBtn.leadingAnchor constant:-6],
+        [valBg.centerYAnchor constraintEqualToAnchor:lbl.centerYAnchor],
+        [valBg.heightAnchor constraintEqualToConstant:18],
 
-        [resetBtn.leadingAnchor constraintEqualToAnchor:valLbl.trailingAnchor constant:4],
-        [resetBtn.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [resetBtn.widthAnchor constraintEqualToConstant:20],
-        [resetBtn.heightAnchor constraintEqualToConstant:20],
+        [valLbl.leadingAnchor constraintEqualToAnchor:valBg.leadingAnchor constant:6],
+        [valLbl.trailingAnchor constraintEqualToAnchor:valBg.trailingAnchor constant:-6],
+        [valLbl.centerYAnchor constraintEqualToAnchor:valBg.centerYAnchor],
+
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [slider.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-7],
     ]];
 
     return row;
@@ -448,95 +666,124 @@ static NSButton *MRCreateSwitch(void) {
     }
 }
 
-- (NSView *)createSectionHeaderWithTitle:(NSString *)title
+- (NSView *)createPathRowWithLabel:(NSString *)labelTitle url:(nullable NSURL *)url action:(SEL)action
 {
-    NSTextField *lbl = [NSTextField labelWithString:title];
-    lbl.font = [NSFont systemFontOfSize:12 weight:NSFontWeightBold];
-    lbl.textColor = [NSColor whiteColor];
-    lbl.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *row = [[NSView alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [row.heightAnchor constraintEqualToConstant:36].active = YES;
 
-    NSView *header = [[NSView alloc] init];
-    header.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:lbl];
+    NSTextField *lbl = [self createRowTitleLabel:labelTitle];
+    [row addSubview:lbl];
+
+    NSPathControl *pathCtrl = [[NSPathControl alloc] init];
+    pathCtrl.pathStyle = NSPathStylePopUp;
+    pathCtrl.controlSize = NSControlSizeSmall;
+    pathCtrl.translatesAutoresizingMaskIntoConstraints = NO;
+    if (url) {
+        pathCtrl.URL = url;
+    }
+    pathCtrl.target = self;
+    pathCtrl.action = action;
+    [row addSubview:pathCtrl];
 
     [NSLayoutConstraint activateConstraints:@[
-        [header.heightAnchor constraintEqualToConstant:24],
-        [lbl.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:4],
-        [lbl.centerYAnchor constraintEqualToAnchor:header.centerYAnchor]
-    ]];
-    return header;
-}
+        [lbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [lbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
 
-- (NSView *)createSeparatorLine
-{
-    NSView *line = [[NSView alloc] init];
-    line.translatesAutoresizingMaskIntoConstraints = NO;
-    [line.heightAnchor constraintEqualToConstant:1].active = YES;
-    line.wantsLayer = YES;
-    line.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.08].CGColor;
-    return line;
+        [pathCtrl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [pathCtrl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [pathCtrl.leadingAnchor constraintGreaterThanOrEqualToAnchor:lbl.trailingAnchor constant:10],
+        [pathCtrl.widthAnchor constraintEqualToConstant:168]
+    ]];
+
+    return row;
 }
 
 #pragma mark - Page Creators
 
 - (void)buildVideoPage
 {
-    self.videoDocView = [[NSStackView alloc] init];
-    self.videoDocView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.videoDocView.orientation = NSUserInterfaceLayoutOrientationVertical;
-    self.videoDocView.alignment = NSLayoutAttributeLeading;
-    self.videoDocView.spacing = 10;
-    self.videoDocView.edgeInsets = NSEdgeInsetsMake(15, 16, 15, 16);
+    self.videoDocView = [self createPageStackView];
 
-    // Section 1: Track
-    [self.videoDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"轨道设置"]];
-    [self.videoDocView addArrangedSubview:[self createPopUpRowWithLabel:@"选择视轨:" popUpButton:self.videoPopUpBtn]];
+    // 1. Track
+    [self addSectionToPage:self.videoDocView
+                     title:@"轨道设置"
+                    symbol:@"video"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPopUpRowWithLabel:@"选择视轨" popUpButton:self.videoPopUpBtn]
+                  ]];
 
-    [self.videoDocView addArrangedSubview:[self createSeparatorLine]];
-
-    // Section 2: Picture Mode
-    [self.videoDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"画面调节"]];
-
+    // 2. Picture Mode
     NSSegmentedControl *aspectSeg = [self createSegmentedWithItems:@[@"原始", @"4:3", @"16:9", @"1:1"] defaultKey:@"picture_wh_ratio" tags:@[@0, @1, @2, @3]];
-    [self.videoDocView addArrangedSubview:[self createSegmentedRowWithLabel:@"画面比例:" segmented:aspectSeg]];
-
     NSSegmentedControl *scaleSeg = [self createSegmentedWithItems:@[@"适应", @"填充", @"拉伸"] defaultKey:@"picture_fill_mode" tags:@[@0, @1, @2]];
-    [self.videoDocView addArrangedSubview:[self createSegmentedRowWithLabel:@"适应模式:" segmented:scaleSeg]];
-
     NSSegmentedControl *rotateSeg = [self createSegmentedWithItems:@[@"0°", @"90°", @"180°", @"270°"] defaultKey:@"picture_ratate_mode" tags:@[@0, @1, @2, @3]];
-    [self.videoDocView addArrangedSubview:[self createSegmentedRowWithLabel:@"画面旋转:" segmented:rotateSeg]];
 
     NSButton *hFlipSwitch = MRCreateSwitch();
     hFlipSwitch.state = NSControlStateValueOff;
     hFlipSwitch.target = self;
     hFlipSwitch.action = @selector(onHorizontalFlipAction:);
-    [self.videoDocView addArrangedSubview:[self createCheckboxRowWithLabel:@"水平翻转:" checkbox:hFlipSwitch]];
 
     NSButton *vFlipSwitch = MRCreateSwitch();
     vFlipSwitch.state = NSControlStateValueOff;
     vFlipSwitch.target = self;
     vFlipSwitch.action = @selector(onVerticalFlipAction:);
-    [self.videoDocView addArrangedSubview:[self createCheckboxRowWithLabel:@"垂直翻转:" checkbox:vFlipSwitch]];
 
-    [self.videoDocView addArrangedSubview:[self createSeparatorLine]];
+    [self addSectionToPage:self.videoDocView
+                     title:@"画面调节"
+                    symbol:@"aspectratio"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createSegmentedRowWithLabel:@"画面比例" segmented:aspectSeg],
+                      [self createSegmentedRowWithLabel:@"适应模式" segmented:scaleSeg],
+                      [self createSegmentedRowWithLabel:@"画面旋转" segmented:rotateSeg],
+                      [self createSwitchRowWithLabel:@"水平翻转" toggle:hFlipSwitch],
+                      [self createSwitchRowWithLabel:@"垂直翻转" toggle:vFlipSwitch],
+                  ]];
 
-    // Section 3: Speed Settings
-    [self.videoDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"倍速调节"]];
-    [self.videoDocView addArrangedSubview:[self createSpeedRow]];
+    // 3. Speed
+    [self addSectionToPage:self.videoDocView
+                     title:@"倍速调节"
+                    symbol:@"speedometer"
+               actionTitle:@"重置 1x"
+                    action:@selector(onResetSpeed:)
+                  cardRows:@[
+                      [self createSpeedRow]
+                  ]];
 
-    [self.videoDocView addArrangedSubview:[self createSeparatorLine]];
+    // 4. Decoding
+    [self addSectionToPage:self.videoDocView
+                     title:@"解码与渲染"
+                    symbol:@"cpu"
+               actionTitle:nil
+                    action:nil
+                  cardRows:[self buildDecodingCardRows]];
 
-    // Section 4: Hardware / Decoding Grouped Card
-    [self.videoDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"解码设置"]];
-    [self.videoDocView addArrangedSubview:[self createDecodingGroupedCard]];
-    
-    [self.videoDocView addArrangedSubview:[self createSeparatorLine]];
+    // 5. Color Equalizer
+    [self addSectionToPage:self.videoDocView
+                     title:@"色彩调节"
+                    symbol:@"sun.max"
+               actionTitle:@"全部重置"
+                    action:@selector(onResetAllColors:)
+                  cardRows:@[
+                      [self createSliderRowWithLabel:@"画面亮度" defaultKey:@"color_adjust_brightness" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"],
+                      [self createSliderRowWithLabel:@"画面对比度" defaultKey:@"color_adjust_contrast" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"],
+                      [self createSliderRowWithLabel:@"画面饱和度" defaultKey:@"color_adjust_saturation" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"],
+                  ]];
+}
 
-    // Section 4: Equalizer
-    [self.videoDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"色彩调节"]];
-    [self.videoDocView addArrangedSubview:[self createSliderRowWithLabel:@"画面亮度:" defaultKey:@"color_adjust_brightness" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"]];
-    [self.videoDocView addArrangedSubview:[self createSliderRowWithLabel:@"对比亮度:" defaultKey:@"color_adjust_contrast" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"]];
-    [self.videoDocView addArrangedSubview:[self createSliderRowWithLabel:@"画面饱和:" defaultKey:@"color_adjust_saturation" min:0.5 max:1.5 defaultValue:1.0 format:@"%.2f"]];
+- (void)onResetSpeed:(id)sender
+{
+    [MRCocoaBindingUserDefault setPlayback_speed:1.0];
+}
+
+- (void)onResetAllColors:(id)sender
+{
+    [MRCocoaBindingUserDefault resetValueForKey:@"color_adjust_brightness"];
+    [MRCocoaBindingUserDefault resetValueForKey:@"color_adjust_contrast"];
+    [MRCocoaBindingUserDefault resetValueForKey:@"color_adjust_saturation"];
 }
 
 - (void)onHorizontalFlipAction:(NSButton *)sender
@@ -557,161 +804,110 @@ static NSButton *MRCreateSwitch(void) {
 
 - (void)buildAudioPage
 {
-    self.audioDocView = [[NSStackView alloc] init];
-    self.audioDocView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.audioDocView.orientation = NSUserInterfaceLayoutOrientationVertical;
-    self.audioDocView.alignment = NSLayoutAttributeLeading;
-    self.audioDocView.spacing = 10;
-    self.audioDocView.edgeInsets = NSEdgeInsetsMake(15, 16, 15, 16);
+    self.audioDocView = [self createPageStackView];
 
-    // Section 1: Track
-    [self.audioDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"轨道设置"]];
-    [self.audioDocView addArrangedSubview:[self createPopUpRowWithLabel:@"选择音轨:" popUpButton:self.audioPopUpBtn]];
+    [self addSectionToPage:self.audioDocView
+                     title:@"轨道设置"
+                    symbol:@"waveform"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPopUpRowWithLabel:@"选择音轨" popUpButton:self.audioPopUpBtn]
+                  ]];
 
-    [self.audioDocView addArrangedSubview:[self createSeparatorLine]];
-
-    // Section 2: Audio Adjustments
-    [self.audioDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"音频延迟"]];
-    [self.audioDocView addArrangedSubview:[self createSliderRowWithLabel:@"声音延迟:" defaultKey:@"audio_delay" min:-5.0 max:5.0 defaultValue:0.0 format:@"%.2f s"]];
+    [self addSectionToPage:self.audioDocView
+                     title:@"音频同步"
+                    symbol:@"clock.arrow.circlepath"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createSliderRowWithLabel:@"声音延迟" defaultKey:@"audio_delay" min:-5.0 max:5.0 defaultValue:0.0 format:@"%.2f s"]
+                  ]];
 }
 
 - (void)buildSubtitlePage
 {
-    self.subtitleDocView = [[NSStackView alloc] init];
-    self.subtitleDocView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.subtitleDocView.orientation = NSUserInterfaceLayoutOrientationVertical;
-    self.subtitleDocView.alignment = NSLayoutAttributeLeading;
-    self.subtitleDocView.spacing = 10;
-    self.subtitleDocView.edgeInsets = NSEdgeInsetsMake(15, 16, 15, 16);
+    self.subtitleDocView = [self createPageStackView];
 
-    // Section 1: Track
-    [self.subtitleDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"轨道设置"]];
-    [self.subtitleDocView addArrangedSubview:[self createPopUpRowWithLabel:@"选择字幕:" popUpButton:self.subtitlePopUpBtn]];
+    [self addSectionToPage:self.subtitleDocView
+                     title:@"轨道设置"
+                    symbol:@"captions.bubble"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPopUpRowWithLabel:@"选择字幕" popUpButton:self.subtitlePopUpBtn]
+                  ]];
 
-    [self.subtitleDocView addArrangedSubview:[self createSeparatorLine]];
+    [self addSectionToPage:self.subtitleDocView
+                     title:@"字幕偏好"
+                    symbol:@"textformat.size"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createSliderRowWithLabel:@"字幕延迟" defaultKey:@"subtitle_delay" min:-5.0 max:5.0 defaultValue:0.0 format:@"%.2f s"],
+                      [self createSliderRowWithLabel:@"垂直位置" defaultKey:@"subtitle_bottom_margin" min:5 max:80 defaultValue:15 format:@"%.0f pt"],
+                      [self createSliderRowWithLabel:@"字幕缩放" defaultKey:@"subtitle_scale" min:0.5 max:2.5 defaultValue:1.0 format:@"%.2f x"],
+                  ]];
 
-    // Section 2: Subtitle Adjustments
-    [self.subtitleDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"字幕偏好"]];
-    [self.subtitleDocView addArrangedSubview:[self createSliderRowWithLabel:@"字幕延迟:" defaultKey:@"subtitle_delay" min:-5.0 max:5.0 defaultValue:0.0 format:@"%.2f s"]];
-    [self.subtitleDocView addArrangedSubview:[self createSliderRowWithLabel:@"垂直位置:" defaultKey:@"subtitle_bottom_margin" min:5 max:80 defaultValue:15 format:@"%.0f pt"]];
-    [self.subtitleDocView addArrangedSubview:[self createSliderRowWithLabel:@"字幕大小:" defaultKey:@"subtitle_scale" min:0.5 max:2.5 defaultValue:1.0 format:@"%.2f x"]];
-
-    [self.subtitleDocView addArrangedSubview:[self createSeparatorLine]];
-
-    // Section 3: Styles Override
-    [self.subtitleDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"字幕样式覆盖"]];
-    [self.subtitleDocView addArrangedSubview:[self createSubtitleStyleGroupedCard]];
+    [self addSectionToPage:self.subtitleDocView
+                     title:@"字幕样式覆盖"
+                    symbol:@"paintbrush"
+               actionTitle:nil
+                    action:nil
+                  cardRows:[self buildSubtitleStyleCardRows]];
 }
 
-- (NSView *)createSubtitleStyleGroupedCard
+- (NSArray<NSView *> *)buildSubtitleStyleCardRows
 {
-    NSView *card = [[NSView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.wantsLayer = YES;
-    card.layer.cornerRadius = 10;
-    card.layer.backgroundColor = [NSColor colorWithWhite:0.18 alpha:0.35].CGColor;
-    card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [NSColor colorWithWhite:0.3 alpha:0.18].CGColor;
-    
-    NSStackView *cardStack = [[NSStackView alloc] init];
-    cardStack.translatesAutoresizingMaskIntoConstraints = NO;
-    cardStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    cardStack.alignment = NSLayoutAttributeLeading;
-    cardStack.spacing = 0;
-    cardStack.edgeInsets = NSEdgeInsetsMake(0, 16, 0, 16);
-    [card addSubview:cardStack];
-    
-    id (^createSwitchRow)(NSString *, NSString *) = ^id(NSString *title, NSString *keyPath) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
-        [row addSubview:label];
-        
-        NSButton *toggle = MRCreateSwitch();
-        [toggle bind:NSValueBinding
-            toObject:[NSUserDefaultsController sharedUserDefaultsController]
-         withKeyPath:[NSString stringWithFormat:@"values.%@", keyPath]
-             options:nil];
-        [row addSubview:toggle];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-            [toggle.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-        ]];
-        
-        return row;
-    };
-    
-    id (^createFontRow)(void) = ^id(void) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = @"字体：";
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
-        [row addSubview:label];
-        
-        NSTextField *fontValLb = [[NSTextField alloc] init];
-        fontValLb.translatesAutoresizingMaskIntoConstraints = NO;
-        fontValLb.bezeled = NO;
-        fontValLb.drawsBackground = NO;
-        fontValLb.editable = NO;
-        fontValLb.selectable = NO;
-        fontValLb.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
-        fontValLb.textColor = [NSColor secondaryLabelColor];
-        [fontValLb bind:NSValueBinding
-               toObject:[NSUserDefaultsController sharedUserDefaultsController]
-            withKeyPath:@"values.FontName"
-                options:nil];
-        [row addSubview:fontValLb];
-        
-        NSButton *selectBtn = [NSButton buttonWithTitle:@"选择" target:self action:@selector(onSelectFont:)];
-        selectBtn.controlSize = NSControlSizeSmall;
-        selectBtn.translatesAutoresizingMaskIntoConstraints = NO;
-        [row addSubview:selectBtn];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            
-            [fontValLb.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:4],
-            [fontValLb.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [fontValLb.trailingAnchor constraintLessThanOrEqualToAnchor:selectBtn.leadingAnchor constant:-8],
-            
-            [selectBtn.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-            [selectBtn.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [selectBtn.widthAnchor constraintEqualToConstant:55]
-        ]];
-        
-        return row;
-    };
-    
-    id (^createColorColumn)(NSString *, NSString *) = ^id(NSString *title, NSString *keyPath) {
+    // 1. Force override
+    NSView *row1 = [self createBoundSwitchRowWithLabel:@"强制覆盖字幕样式" defaultKey:@"force_override" toolTip:nil];
+
+    // 2. Font picker row
+    NSView *row2 = [[NSView alloc] init];
+    row2.translatesAutoresizingMaskIntoConstraints = NO;
+    [row2.heightAnchor constraintEqualToConstant:36].active = YES;
+
+    NSTextField *fontLbl = [self createRowTitleLabel:@"字幕字体"];
+    [row2 addSubview:fontLbl];
+
+    NSTextField *fontValLb = [NSTextField labelWithString:@""];
+    fontValLb.translatesAutoresizingMaskIntoConstraints = NO;
+    fontValLb.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+    fontValLb.textColor = [NSColor colorWithWhite:1.0 alpha:0.65];
+    fontValLb.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [fontValLb bind:NSValueBinding
+           toObject:[NSUserDefaultsController sharedUserDefaultsController]
+        withKeyPath:@"values.FontName"
+            options:nil];
+    [row2 addSubview:fontValLb];
+
+    NSButton *selectBtn = [NSButton buttonWithTitle:@"选择" target:self action:@selector(onSelectFont:)];
+    selectBtn.controlSize = NSControlSizeSmall;
+    selectBtn.bezelStyle = NSBezelStyleRounded;
+    selectBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [row2 addSubview:selectBtn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [fontLbl.leadingAnchor constraintEqualToAnchor:row2.leadingAnchor],
+        [fontLbl.centerYAnchor constraintEqualToAnchor:row2.centerYAnchor],
+
+        [fontValLb.leadingAnchor constraintEqualToAnchor:fontLbl.trailingAnchor constant:8],
+        [fontValLb.centerYAnchor constraintEqualToAnchor:row2.centerYAnchor],
+        [fontValLb.trailingAnchor constraintLessThanOrEqualToAnchor:selectBtn.leadingAnchor constant:-6],
+
+        [selectBtn.trailingAnchor constraintEqualToAnchor:row2.trailingAnchor],
+        [selectBtn.centerYAnchor constraintEqualToAnchor:row2.centerYAnchor],
+        [selectBtn.widthAnchor constraintEqualToConstant:50]
+    ]];
+
+    // 3. Colors row
+    NSView *(^createColorColumn)(NSString *, NSString *) = ^NSView *(NSString *title, NSString *keyPath) {
         NSStackView *col = [[NSStackView alloc] init];
         col.translatesAutoresizingMaskIntoConstraints = NO;
         col.orientation = NSUserInterfaceLayoutOrientationVertical;
         col.alignment = NSLayoutAttributeCenterX;
         col.spacing = 4;
-        
+
         NSColorWell *colorWell = [[NSColorWell alloc] init];
         colorWell.translatesAutoresizingMaskIntoConstraints = NO;
 #if defined(MAC_OS_X_VERSION_13_0) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_13_0
@@ -719,443 +915,250 @@ static NSButton *MRCreateSwitch(void) {
             colorWell.colorWellStyle = NSColorWellStyleMinimal;
         }
 #endif
-        [colorWell.widthAnchor constraintEqualToConstant:54].active = YES;
-        [colorWell.heightAnchor constraintEqualToConstant:23].active = YES;
-        
+        [colorWell.widthAnchor constraintEqualToConstant:48].active = YES;
+        [colorWell.heightAnchor constraintEqualToConstant:22].active = YES;
+
         NSDictionary *colorBindingOptions = @{ NSValueTransformerNameBindingOption : @"NSKeyedUnarchiveFromData" };
         [colorWell bind:NSValueBinding
                toObject:[NSUserDefaultsController sharedUserDefaultsController]
             withKeyPath:[NSString stringWithFormat:@"values.%@", keyPath]
                 options:colorBindingOptions];
         [col addArrangedSubview:colorWell];
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
-        label.textColor = [NSColor secondaryLabelColor];
+
+        NSTextField *label = [NSTextField labelWithString:title];
+        label.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+        label.textColor = [NSColor colorWithWhite:1.0 alpha:0.62];
         label.alignment = NSTextAlignmentCenter;
         [col addArrangedSubview:label];
-        
+
         return col;
     };
-    
-    id (^createColorsRow)(void) = ^id(void) {
+
+    NSView *colorsRow = [[NSView alloc] init];
+    colorsRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [colorsRow.heightAnchor constraintEqualToConstant:56].active = YES;
+
+    NSStackView *colorStack = [[NSStackView alloc] init];
+    colorStack.translatesAutoresizingMaskIntoConstraints = NO;
+    colorStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    colorStack.distribution = NSStackViewDistributionFillEqually;
+    colorStack.spacing = 10;
+    [colorsRow addSubview:colorStack];
+
+    [colorStack addArrangedSubview:createColorColumn(@"主颜色", @"PrimaryColour")];
+    [colorStack addArrangedSubview:createColorColumn(@"副颜色", @"SecondaryColour")];
+    [colorStack addArrangedSubview:createColorColumn(@"阴影色", @"BackColour")];
+    [colorStack addArrangedSubview:createColorColumn(@"边框色", @"OutlineColour")];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [colorStack.leadingAnchor constraintEqualToAnchor:colorsRow.leadingAnchor],
+        [colorStack.trailingAnchor constraintEqualToAnchor:colorsRow.trailingAnchor],
+        [colorStack.centerYAnchor constraintEqualToAnchor:colorsRow.centerYAnchor]
+    ]];
+
+    // 4. Input rows
+    NSView *(^createInputRow)(NSString *, NSString *, CGFloat) = ^NSView *(NSString *title, NSString *keyPath, CGFloat width) {
         NSView *row = [[NSView alloc] init];
         row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:52].active = YES;
-        
-        NSStackView *rowStack = [[NSStackView alloc] init];
-        rowStack.translatesAutoresizingMaskIntoConstraints = NO;
-        rowStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-        rowStack.spacing = 20;
-        [row addSubview:rowStack];
-        
-        NSView *col1 = createColorColumn(@"主颜色", @"PrimaryColour");
-        NSView *col2 = createColorColumn(@"副颜色", @"SecondaryColour");
-        NSView *col3 = createColorColumn(@"阴影色", @"BackColour");
-        NSView *col4 = createColorColumn(@"边框色", @"OutlineColour");
-        
-        [rowStack addArrangedSubview:col1];
-        [rowStack addArrangedSubview:col2];
-        [rowStack addArrangedSubview:col3];
-        [rowStack addArrangedSubview:col4];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [rowStack.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
-            [rowStack.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-        ]];
-        
-        return row;
-    };
-    
-    id (^createInputRow)(NSString *, NSString *, CGFloat) = ^id(NSString *title, NSString *keyPath, CGFloat width) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
+        [row.heightAnchor constraintEqualToConstant:36].active = YES;
+
+        NSTextField *label = [self createRowTitleLabel:title];
         [row addSubview:label];
-        
+
         NSTextField *inputField = [[NSTextField alloc] init];
         inputField.translatesAutoresizingMaskIntoConstraints = NO;
-        inputField.bezelStyle = NSTextFieldSquareBezel;
+        inputField.bezelStyle = NSTextFieldRoundedBezel;
         inputField.bezeled = YES;
         inputField.drawsBackground = YES;
-        inputField.font = [NSFont systemFontOfSize:12 weight:NSFontWeightRegular];
-        
-        inputField.wantsLayer = YES;
-        inputField.layer.cornerRadius = 6;
-        inputField.layer.borderWidth = 1.0;
-        inputField.layer.borderColor = [NSColor colorWithWhite:0.3 alpha:0.18].CGColor;
-        
+        inputField.backgroundColor = [NSColor colorWithWhite:0.08 alpha:0.6];
+        inputField.textColor = [NSColor whiteColor];
+        inputField.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+
         [inputField bind:NSValueBinding
                 toObject:[NSUserDefaultsController sharedUserDefaultsController]
              withKeyPath:[NSString stringWithFormat:@"values.%@", keyPath]
                  options:nil];
         [row addSubview:inputField];
-        
+
         [NSLayoutConstraint activateConstraints:@[
             [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
             [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            
+
             [inputField.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
             [inputField.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
             [inputField.widthAnchor constraintEqualToConstant:width],
             [inputField.heightAnchor constraintEqualToConstant:22]
         ]];
-        
+
         return row;
     };
-    
-    id (^createSeparator)(void) = ^id(void) {
-        NSView *sep = [[NSView alloc] init];
-        sep.translatesAutoresizingMaskIntoConstraints = NO;
-        sep.wantsLayer = YES;
-        sep.layer.backgroundColor = [NSColor colorWithWhite:0.3 alpha:0.15].CGColor;
-        [sep.heightAnchor constraintEqualToConstant:1].active = YES;
-        return sep;
-    };
-    
-    NSView *row1 = createSwitchRow(@"强制覆盖字幕样式", @"force_override");
-    NSView *sep1 = createSeparator();
-    NSView *row2 = createFontRow();
-    NSView *sep2 = createSeparator();
-    NSView *colorsRow = createColorsRow();
-    NSView *sep3 = createSeparator();
-    NSView *row7 = createInputRow(@"边框大小：", @"Outline", 45);
-    NSView *sep4 = createSeparator();
-    NSView *row8 = createInputRow(@"自定义：", @"custom_style", 160);
-    
-    [cardStack addArrangedSubview:row1];
-    [cardStack addArrangedSubview:sep1];
-    [cardStack addArrangedSubview:row2];
-    [cardStack addArrangedSubview:sep2];
-    [cardStack addArrangedSubview:colorsRow];
-    [cardStack addArrangedSubview:sep3];
-    [cardStack addArrangedSubview:row7];
-    [cardStack addArrangedSubview:sep4];
-    [cardStack addArrangedSubview:row8];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [cardStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-        [cardStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [cardStack.topAnchor constraintEqualToAnchor:card.topAnchor],
-        [cardStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
-        
-        [sep1.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep1.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        [sep2.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep2.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        [sep3.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep3.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        [sep4.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep4.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        
-        [row1.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [row2.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [colorsRow.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [row7.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [row8.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32]
-    ]];
-    
-    return card;
+
+    NSView *outlineRow = createInputRow(@"边框大小", @"Outline", 56);
+    NSView *customRow = createInputRow(@"自定义样式", @"custom_style", 156);
+
+    return @[row1, row2, colorsRow, outlineRow, customRow];
 }
 
 - (void)buildMorePage
 {
-    self.moreDocView = [[NSStackView alloc] init];
-    self.moreDocView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.moreDocView.orientation = NSUserInterfaceLayoutOrientationVertical;
-    self.moreDocView.alignment = NSLayoutAttributeLeading;
-    self.moreDocView.spacing = 10;
-    self.moreDocView.edgeInsets = NSEdgeInsetsMake(15, 16, 15, 16);
+    self.moreDocView = [self createPageStackView];
 
-    // Section 1: Log Level
-    [self.moreDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"日志配置"]];
-    
-    NSPopUpButton *logPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    NSArray *logItems = @[@"default", @"verbose", @"debug", @"info", @"warn", @"error", @"fatal", @"silent"];
-    for (NSString *item in logItems) {
-        [logPopUp addItemWithTitle:item];
-    }
-    logPopUp.controlSize = NSControlSizeSmall;
-    logPopUp.translatesAutoresizingMaskIntoConstraints = NO;
-    [logPopUp bind:@"selectedValue"
-          toObject:[NSUserDefaultsController sharedUserDefaultsController]
-       withKeyPath:@"values.log_level"
-           options:nil];
-           
-    [self.moreDocView addArrangedSubview:[self createPopUpRowWithLabel:@"日志级别:" popUpButton:logPopUp]];
+    // Section 1: Player Experience
+    NSView *historyRow = [[NSView alloc] init];
+    historyRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [historyRow.heightAnchor constraintEqualToConstant:36].active = YES;
 
-    // Recording Settings
-    [self.moreDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"录制设置"]];
-    
-    // Record Save Directory Row
-    NSView *recDirRow = [[NSView alloc] init];
-    recDirRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [recDirRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *recDirLbl = [self createLabelWithText:@"保存目录:"];
-    [recDirRow addSubview:recDirLbl];
-    
-    NSPathControl *recPathCtrl = [[NSPathControl alloc] init];
-    recPathCtrl.pathStyle = NSPathStylePopUp;
-    recPathCtrl.controlSize = NSControlSizeSmall;
-    recPathCtrl.translatesAutoresizingMaskIntoConstraints = NO;
-    NSURL *savedRecordURL = [MRCocoaBindingUserDefault recordDirectoryURL];
-    if (savedRecordURL) {
-        recPathCtrl.URL = savedRecordURL;
-    }
-    recPathCtrl.target = self;
-    recPathCtrl.action = @selector(onRecordPathCtrlChanged:);
-    [recDirRow addSubview:recPathCtrl];
-    
+    NSTextField *historyLbl = [self createRowTitleLabel:@"续播历史记录"];
+    [historyRow addSubview:historyLbl];
+
+    NSButton *historyToggle = MRCreateSwitch();
+    [historyToggle bind:@"value"
+               toObject:[NSUserDefaultsController sharedUserDefaultsController]
+            withKeyPath:@"values.play_from_history"
+                options:nil];
+    [historyRow addSubview:historyToggle];
+
+    NSButton *resetHistBtn = [NSButton buttonWithTitle:@"清除" target:self action:@selector(onResetHistory:)];
+    resetHistBtn.bezelStyle = NSBezelStyleRounded;
+    resetHistBtn.controlSize = NSControlSizeSmall;
+    resetHistBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [historyRow addSubview:resetHistBtn];
+
     [NSLayoutConstraint activateConstraints:@[
-        [recDirLbl.leadingAnchor constraintEqualToAnchor:recDirRow.leadingAnchor],
-        [recDirLbl.centerYAnchor constraintEqualToAnchor:recDirRow.centerYAnchor],
-        
-        [recPathCtrl.leadingAnchor constraintEqualToAnchor:recDirLbl.trailingAnchor constant:8],
-        [recPathCtrl.centerYAnchor constraintEqualToAnchor:recDirRow.centerYAnchor],
-        [recPathCtrl.widthAnchor constraintEqualToConstant:190]
+        [historyLbl.leadingAnchor constraintEqualToAnchor:historyRow.leadingAnchor],
+        [historyLbl.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
+
+        [historyToggle.trailingAnchor constraintEqualToAnchor:historyRow.trailingAnchor],
+        [historyToggle.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
+
+        [resetHistBtn.trailingAnchor constraintEqualToAnchor:historyToggle.leadingAnchor constant:-10],
+        [resetHistBtn.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
+        [resetHistBtn.widthAnchor constraintEqualToConstant:48]
     ]];
-    [self.moreDocView addArrangedSubview:recDirRow];
-    
-    // Record Save Format Row
+
+    BOOL multiEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:@"multi_renderer_enabled"];
+    NSButton *mrToggle = MRCreateSwitch();
+    mrToggle.state = multiEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    mrToggle.target = self;
+    mrToggle.action = @selector(onMultiRendererSwitchToggled:);
+
+    [self addSectionToPage:self.moreDocView
+                     title:@"播放器体验"
+                    symbol:@"sparkles"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createBoundSwitchRowWithLabel:@"高斯模糊背景" defaultKey:@"background_blur_enabled" toolTip:nil],
+                      [self createBoundSwitchRowWithLabel:@"窗口背景透明" defaultKey:@"player_transparent" toolTip:@"设置播放器背景、父视图和窗口为透明，高斯模糊背景独立控制"],
+                      historyRow,
+                      [self createBoundSwitchRowWithLabel:@"精准 Seek" defaultKey:@"accurate_seek" toolTip:nil],
+                      [self createBoundSwitchRowWithLabel:@"锁定窗口比例" defaultKey:@"lock_screen_ratio" toolTip:nil],
+                      [self createSwitchRowWithLabel:@"多路同步渲染" toggle:mrToggle],
+                  ]];
+
+    // Section 2: Recording Settings
     NSArray<NSString *> *recFmtItems = [MRCocoaBindingUserDefault recordSupportedFormats];
-    NSMutableArray<NSNumber *> *tags = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *recTags = [NSMutableArray array];
     for (NSInteger i = 0; i < recFmtItems.count; i++) {
-        [tags addObject:@(i)];
+        [recTags addObject:@(i)];
     }
     NSSegmentedControl *recFmtSeg = [self createSegmentedWithItems:recFmtItems
-                                                       defaultKey:@"record_format"
-                                                             tags:tags];
+                                                        defaultKey:@"record_format"
+                                                              tags:recTags];
     recFmtSeg.target = self;
     recFmtSeg.action = @selector(onRecordFormatChanged:);
-    
     NSString *currentRecFmt = [MRCocoaBindingUserDefault record_format_string];
     NSInteger fmtIdx = [recFmtItems indexOfObject:currentRecFmt];
     if (fmtIdx != NSNotFound) {
         recFmtSeg.selectedSegment = fmtIdx;
     }
-    [self.moreDocView addArrangedSubview:[self createSegmentedRowWithLabel:@"保存格式:" segmented:recFmtSeg]];
-    
-    // Record Method Row
-    NSSegmentedControl *recMethodSeg = [self createSegmentedWithItems:@[@"快速", @"精确"]
-                                                          defaultKey:@"record_method"
-                                                                tags:@[@0, @1]];
-    [self.moreDocView addArrangedSubview:[self createSegmentedRowWithLabel:@"录制方法:" segmented:recMethodSeg]];
-    
-    [self.moreDocView addArrangedSubview:[self createSeparatorLine]];
 
-    // Section 2: Screenshot Settings
-    [self.moreDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"截图设置"]];
-    
-    // Save Directory Row
-    NSView *dirRow = [[NSView alloc] init];
-    dirRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [dirRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *dirLbl = [self createLabelWithText:@"保存目录:"];
-    [dirRow addSubview:dirLbl];
-    
-    NSPathControl *pathCtrl = [[NSPathControl alloc] init];
-    pathCtrl.pathStyle = NSPathStylePopUp;
-    pathCtrl.controlSize = NSControlSizeSmall;
-    pathCtrl.translatesAutoresizingMaskIntoConstraints = NO;
-    NSURL *savedURL = [MRCocoaBindingUserDefault snapshotDirectoryURL];
-    if (savedURL) {
-        pathCtrl.URL = savedURL;
-    }
-    pathCtrl.target = self;
-    pathCtrl.action = @selector(onPathCtrlChanged:);
-    [dirRow addSubview:pathCtrl];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [dirLbl.leadingAnchor constraintEqualToAnchor:dirRow.leadingAnchor],
-        [dirLbl.centerYAnchor constraintEqualToAnchor:dirRow.centerYAnchor],
-        
-        [pathCtrl.leadingAnchor constraintEqualToAnchor:dirLbl.trailingAnchor constant:8],
-        [pathCtrl.centerYAnchor constraintEqualToAnchor:dirRow.centerYAnchor],
-        [pathCtrl.widthAnchor constraintEqualToConstant:190]
-    ]];
-    [self.moreDocView addArrangedSubview:dirRow];
-    
-    // Save Format Row
+    NSSegmentedControl *recMethodSeg = [self createSegmentedWithItems:@[@"快速", @"精确"]
+                                                           defaultKey:@"record_method"
+                                                                 tags:@[@0, @1]];
+
+    [self addSectionToPage:self.moreDocView
+                     title:@"录制设置"
+                    symbol:@"record.circle"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPathRowWithLabel:@"保存目录" url:[MRCocoaBindingUserDefault recordDirectoryURL] action:@selector(onRecordPathCtrlChanged:)],
+                      [self createSegmentedRowWithLabel:@"保存格式" segmented:recFmtSeg],
+                      [self createSegmentedRowWithLabel:@"录制模式" segmented:recMethodSeg],
+                  ]];
+
+    // Section 3: Screenshot Settings
     NSPopUpButton *fmtPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [fmtPopUp addItemWithTitle:@"jpg"];
-    [fmtPopUp addItemWithTitle:@"jpeg"];
-    [fmtPopUp addItemWithTitle:@"png"];
-    [fmtPopUp addItemWithTitle:@"tiff"];
-    [fmtPopUp addItemWithTitle:@"bmp"];
-    [fmtPopUp addItemWithTitle:@"gif"];
-    [fmtPopUp addItemWithTitle:@"pdf"];
-    fmtPopUp.controlSize = NSControlSizeSmall;
-    fmtPopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    for (NSString *ext in @[@"jpg", @"jpeg", @"png", @"tiff", @"bmp", @"gif", @"pdf"]) {
+        [fmtPopUp addItemWithTitle:ext];
+    }
     [fmtPopUp bind:@"selectedValue"
           toObject:[NSUserDefaultsController sharedUserDefaultsController]
        withKeyPath:@"values.snapshot_format"
            options:nil];
-    [self.moreDocView addArrangedSubview:[self createPopUpRowWithLabel:@"保存格式:" popUpButton:fmtPopUp]];
-    
-    // Screenshot Method Row
+
     NSPopUpButton *typePopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [typePopUp addItemWithTitle:@"origin"];
-    [typePopUp.lastItem setTag:0];
-    [typePopUp addItemWithTitle:@"screen"];
-    [typePopUp.lastItem setTag:1];
-    [typePopUp addItemWithTitle:@"origin+subtitle"];
-    [typePopUp.lastItem setTag:2];
-    [typePopUp addItemWithTitle:@"origin+subtitle+effect"];
-    [typePopUp.lastItem setTag:3];
-    typePopUp.controlSize = NSControlSizeSmall;
-    typePopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    NSArray<NSString *> *snapTypes = @[@"origin", @"screen", @"origin+subtitle", @"origin+subtitle+effect"];
+    for (NSInteger i = 0; i < snapTypes.count; i++) {
+        [typePopUp addItemWithTitle:snapTypes[i]];
+        typePopUp.lastItem.tag = i;
+    }
     [typePopUp bind:@"selectedTag"
+           toObject:[NSUserDefaultsController sharedUserDefaultsController]
+        withKeyPath:@"values.snapshot_type"
+            options:nil];
+
+    [self addSectionToPage:self.moreDocView
+                     title:@"截图设置"
+                    symbol:@"camera"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPathRowWithLabel:@"保存目录" url:[MRCocoaBindingUserDefault snapshotDirectoryURL] action:@selector(onPathCtrlChanged:)],
+                      [self createPopUpRowWithLabel:@"图片格式" popUpButton:fmtPopUp],
+                      [self createPopUpRowWithLabel:@"截图方式" popUpButton:typePopUp],
+                  ]];
+
+    // Section 4: Diagnostics & Reset
+    NSPopUpButton *logPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    for (NSString *item in @[@"default", @"verbose", @"debug", @"info", @"warn", @"error", @"fatal", @"silent"]) {
+        [logPopUp addItemWithTitle:item];
+    }
+    [logPopUp bind:@"selectedValue"
           toObject:[NSUserDefaultsController sharedUserDefaultsController]
-       withKeyPath:@"values.snapshot_type"
+       withKeyPath:@"values.log_level"
            options:nil];
-    [self.moreDocView addArrangedSubview:[self createPopUpRowWithLabel:@"截图方式:" popUpButton:typePopUp]];
 
-    [self.moreDocView addArrangedSubview:[self createSeparatorLine]];
+    NSView *resetAllRow = [[NSView alloc] init];
+    resetAllRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [resetAllRow.heightAnchor constraintEqualToConstant:38].active = YES;
 
-    // Section 3: Player Settings
-    [self.moreDocView addArrangedSubview:[self createSectionHeaderWithTitle:@"播放器设置"]];
+    NSTextField *resetAllLbl = [self createRowTitleLabel:@"恢复默认偏好"];
+    [resetAllRow addSubview:resetAllLbl];
 
-    NSButton *backgroundBlurToggle = MRCreateSwitch();
-    [backgroundBlurToggle bind:@"value"
-                      toObject:[NSUserDefaultsController sharedUserDefaultsController]
-                   withKeyPath:@"values.background_blur_enabled"
-                       options:nil];
-    [self.moreDocView addArrangedSubview:[self createCheckboxRowWithLabel:@"高斯模糊背景:"
-                                                               checkbox:backgroundBlurToggle]];
+    NSButton *resetAllBtn = [NSButton buttonWithTitle:@"全部重置" target:self action:@selector(onRestAllSettings:)];
+    resetAllBtn.bezelStyle = NSBezelStyleRounded;
+    resetAllBtn.controlSize = NSControlSizeSmall;
+    resetAllBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [resetAllRow addSubview:resetAllBtn];
 
-    NSButton *transparentToggle = MRCreateSwitch();
-    transparentToggle.toolTip = @"设置播放器背景、父视图和窗口为透明，高斯模糊背景独立控制";
-    [transparentToggle bind:@"value"
-                   toObject:[NSUserDefaultsController sharedUserDefaultsController]
-                withKeyPath:@"values.player_transparent"
-                    options:nil];
-    [self.moreDocView addArrangedSubview:[self createCheckboxRowWithLabel:@"播放器透明:"
-                                                               checkbox:transparentToggle]];
-    
-    // Playback History Row with NSSwitch
-    NSView *historyRow = [[NSView alloc] init];
-    historyRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [historyRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *historyLbl = [self createLabelWithText:@"播放记录:"];
-    [historyRow addSubview:historyLbl];
-    
-    NSButton *toggle = MRCreateSwitch();
-    [toggle bind:@"value"
-        toObject:[NSUserDefaultsController sharedUserDefaultsController]
-     withKeyPath:@"values.play_from_history"
-         options:nil];
-    [historyRow addSubview:toggle];
-    
-    NSButton *resetBtn = [[NSButton alloc] init];
-    resetBtn.title = @"重置";
-    resetBtn.bezelStyle = NSBezelStyleRounded;
-    resetBtn.controlSize = NSControlSizeSmall;
-    resetBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    resetBtn.target = self;
-    resetBtn.action = @selector(onResetHistory:);
-    [historyRow addSubview:resetBtn];
-    
     [NSLayoutConstraint activateConstraints:@[
-        [historyLbl.leadingAnchor constraintEqualToAnchor:historyRow.leadingAnchor],
-        [historyLbl.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
-        
-        [toggle.leadingAnchor constraintEqualToAnchor:historyLbl.trailingAnchor constant:8],
-        [toggle.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
-        
-        [resetBtn.trailingAnchor constraintEqualToAnchor:historyRow.leadingAnchor constant:275],
-        [resetBtn.centerYAnchor constraintEqualToAnchor:historyRow.centerYAnchor],
-        [resetBtn.widthAnchor constraintEqualToConstant:54]
+        [resetAllLbl.leadingAnchor constraintEqualToAnchor:resetAllRow.leadingAnchor],
+        [resetAllLbl.centerYAnchor constraintEqualToAnchor:resetAllRow.centerYAnchor],
+        [resetAllBtn.trailingAnchor constraintEqualToAnchor:resetAllRow.trailingAnchor],
+        [resetAllBtn.centerYAnchor constraintEqualToAnchor:resetAllRow.centerYAnchor]
     ]];
-    [self.moreDocView addArrangedSubview:historyRow];
-    
-    // Accurate Seek Row with NSSwitch
-    NSView *seekRow = [[NSView alloc] init];
-    seekRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [seekRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *seekLbl = [self createLabelWithText:@"精准Seek:"];
-    [seekRow addSubview:seekLbl];
-    
-    NSButton *seekToggle = MRCreateSwitch();
-    [seekToggle bind:@"value"
-        toObject:[NSUserDefaultsController sharedUserDefaultsController]
-     withKeyPath:@"values.accurate_seek"
-         options:nil];
-    [seekRow addSubview:seekToggle];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [seekLbl.leadingAnchor constraintEqualToAnchor:seekRow.leadingAnchor],
-        [seekLbl.centerYAnchor constraintEqualToAnchor:seekRow.centerYAnchor],
-        [seekToggle.leadingAnchor constraintEqualToAnchor:seekLbl.trailingAnchor constant:8],
-        [seekToggle.centerYAnchor constraintEqualToAnchor:seekRow.centerYAnchor]
-    ]];
-    [self.moreDocView addArrangedSubview:seekRow];
-    
-    // Lock Ratio Row with NSSwitch
-    NSView *ratioRow = [[NSView alloc] init];
-    ratioRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [ratioRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *ratioLbl = [self createLabelWithText:@"锁定比例:"];
-    [ratioRow addSubview:ratioLbl];
-    
-    NSButton *ratioToggle = MRCreateSwitch();
-    [ratioToggle bind:@"value"
-        toObject:[NSUserDefaultsController sharedUserDefaultsController]
-     withKeyPath:@"values.lock_screen_ratio"
-         options:nil];
-    [ratioRow addSubview:ratioToggle];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [ratioLbl.leadingAnchor constraintEqualToAnchor:ratioRow.leadingAnchor],
-        [ratioLbl.centerYAnchor constraintEqualToAnchor:ratioRow.centerYAnchor],
-        [ratioToggle.leadingAnchor constraintEqualToAnchor:ratioLbl.trailingAnchor constant:8],
-        [ratioToggle.centerYAnchor constraintEqualToAnchor:ratioRow.centerYAnchor]
-    ]];
-    [self.moreDocView addArrangedSubview:ratioRow];
 
-    // Multi-renderer Row
-    NSView *mrRow = [[NSView alloc] init];
-    mrRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [mrRow.heightAnchor constraintEqualToConstant:24].active = YES;
-    
-    NSTextField *mrLbl = [self createLabelWithText:@"多路渲染:"];
-    [mrRow addSubview:mrLbl];
-    
-    BOOL enabled = [[NSUserDefaults standardUserDefaults] boolForKey:@"multi_renderer_enabled"];
-    NSButton *mrToggle = MRCreateSwitch();
-    mrToggle.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    mrToggle.target = self;
-    mrToggle.action = @selector(onMultiRendererSwitchToggled:);
-    [mrRow addSubview:mrToggle];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [mrLbl.leadingAnchor constraintEqualToAnchor:mrRow.leadingAnchor],
-        [mrLbl.centerYAnchor constraintEqualToAnchor:mrRow.centerYAnchor],
-        
-        [mrToggle.leadingAnchor constraintEqualToAnchor:mrLbl.trailingAnchor constant:8],
-        [mrToggle.centerYAnchor constraintEqualToAnchor:mrRow.centerYAnchor]
-    ]];
-    [self.moreDocView addArrangedSubview:mrRow];
+    [self addSectionToPage:self.moreDocView
+                     title:@"调试与重置"
+                    symbol:@"wrench.and.screwdriver"
+               actionTitle:nil
+                    action:nil
+                  cardRows:@[
+                      [self createPopUpRowWithLabel:@"日志级别" popUpButton:logPopUp],
+                      resetAllRow
+                  ]];
 }
 
 - (void)onPathCtrlChanged:(NSPathControl *)sender
@@ -1204,7 +1207,6 @@ static NSButton *MRCreateSwitch(void) {
     [alert beginSheetModalForWindow:self.view.window completionHandler:nil];
 }
 
-
 #pragma mark - Legacy Forwarded Callbacks
 
 - (void)updateTracks:(NSDictionary *)mediaMeta
@@ -1222,18 +1224,17 @@ static NSButton *MRCreateSwitch(void) {
 
     [self removeAllItems];
 
-    NSString *currentSubtitle = @"选择字幕";
+    NSString *currentSubtitle = @"关闭字幕";
     [self addSubtitleItemWithTitle:currentSubtitle];
-    NSString *currentAudio = @"选择音轨";
+    NSString *currentAudio = @"关闭音轨";
     [self addAudioItemWithTitle:currentAudio];
-    NSString *currentVideo = @"选择视轨";
+    NSString *currentVideo = @"关闭视轨";
     [self addVideoItemWithTitle:currentVideo];
 
     for (NSDictionary *stream in mediaMeta[FS_KEY_STREAMS]) {
         NSString *type = stream[FS_KEY_STREAM_TYPE];
         int streamIdx = [stream[FS_KEY_STREAM_IDX] intValue];
         if ([type isEqualToString:FS_VAL_TYPE__SUBTITLE]) {
-            NSLog(@"subtile meta:%@", stream);
             NSString *url = stream[FS_KEY_EX_SUBTITLE_URL];
             NSString *title = nil;
             if (url) {
@@ -1253,7 +1254,6 @@ static NSButton *MRCreateSwitch(void) {
             }
             [self addSubtitleItemWithTitle:title];
         } else if ([type isEqualToString:FS_VAL_TYPE__AUDIO]) {
-            NSLog(@"audio meta:%@", stream);
             NSString *title = stream[FS_KEY_TITLE];
             if (title.length == 0) {
                 title = stream[FS_KEY_LANGUAGE];
@@ -1267,7 +1267,6 @@ static NSButton *MRCreateSwitch(void) {
             }
             [self addAudioItemWithTitle:title];
         } else if ([type isEqualToString:FS_VAL_TYPE__VIDEO]) {
-            NSLog(@"video meta:%@", stream);
             NSString *title = stream[FS_KEY_TITLE];
             if (title.length == 0) {
                 title = stream[FS_KEY_LANGUAGE];
@@ -1302,7 +1301,7 @@ static NSButton *MRCreateSwitch(void) {
     self.captureShot = block;
 }
 
-- (void)onSelectTrack:(NSPopUpButton*)sender
+- (void)onSelectTrack:(NSPopUpButton *)sender
 {
     if (sender.indexOfSelectedItem == 0) {
         if (self.closeCurrentStream) {
@@ -1318,14 +1317,6 @@ static NSButton *MRCreateSwitch(void) {
         NSString *title = sender.selectedItem.title;
         NSArray *items = [title componentsSeparatedByString:@"-"];
         int idx = [[items lastObject] intValue];
-        if (sender.tag == 1) {
-            NSLog(@"SelectAudioTrack:%d", idx);
-        } else if (sender.tag == 2) {
-            NSLog(@"SelectVideoTrack:%d", idx);
-        } else if (sender.tag == 3) {
-            NSLog(@"SelectSubtitleTrack:%d", idx);
-        }
-
         if (self.exchangeSelectedStream) {
             self.exchangeSelectedStream(idx);
         }
@@ -1338,9 +1329,9 @@ static NSButton *MRCreateSwitch(void) {
     NSString *key = nil;
     if (tag == 1) {
         key = @"color_adjust_brightness";
-    } else if (tag == 2){
+    } else if (tag == 2) {
         key = @"color_adjust_saturation";
-    } else if (tag == 3){
+    } else if (tag == 3) {
         key = @"color_adjust_contrast";
     }
     if (key) {
@@ -1441,8 +1432,8 @@ static NSButton *MRCreateSwitch(void) {
 {
     NSView *row = [[NSView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:46].active = YES;
-    
+    [row.heightAnchor constraintEqualToConstant:84].active = YES;
+
     // 1. Slider (exponent from -2.0 to 4.0)
     NSSlider *slider = [[NSSlider alloc] init];
     slider.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1453,66 +1444,69 @@ static NSButton *MRCreateSwitch(void) {
     slider.tickMarkPosition = NSTickMarkPositionBelow;
     slider.allowsTickMarkValuesOnly = NO;
     [row addSubview:slider];
-    
-    // 2. Labels below slider: 0.25x, 1x, 4x, 16x
-    NSTextField *lbl025 = [NSTextField labelWithString:@"0.25x"];
-    lbl025.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl025.font = [NSFont systemFontOfSize:8 weight:NSFontWeightRegular];
-    lbl025.textColor = [NSColor secondaryLabelColor];
-    [row addSubview:lbl025];
-    
-    NSTextField *lbl1 = [NSTextField labelWithString:@"1x"];
-    lbl1.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl1.font = [NSFont systemFontOfSize:8 weight:NSFontWeightRegular];
-    lbl1.textColor = [NSColor secondaryLabelColor];
-    [row addSubview:lbl1];
-    
-    NSTextField *lbl4 = [NSTextField labelWithString:@"4x"];
-    lbl4.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl4.font = [NSFont systemFontOfSize:8 weight:NSFontWeightRegular];
-    lbl4.textColor = [NSColor secondaryLabelColor];
-    [row addSubview:lbl4];
-    
-    NSTextField *lbl16 = [NSTextField labelWithString:@"16x"];
-    lbl16.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl16.font = [NSFont systemFontOfSize:8 weight:NSFontWeightRegular];
-    lbl16.textColor = [NSColor secondaryLabelColor];
-    [row addSubview:lbl16];
-    
-    // 3. Capsule input field on the right
+
+    // 2. Capsule input field on the right
     NSView *capsuleBg = [[NSView alloc] init];
     capsuleBg.translatesAutoresizingMaskIntoConstraints = NO;
     capsuleBg.wantsLayer = YES;
-    capsuleBg.layer.cornerRadius = 6;
-    capsuleBg.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:0.55].CGColor;
+    capsuleBg.layer.cornerRadius = 6.0;
+    capsuleBg.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.09].CGColor;
+    capsuleBg.layer.borderWidth = 0.5;
+    capsuleBg.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.15].CGColor;
     [row addSubview:capsuleBg];
-    
+
     NSTextField *inputField = [[NSTextField alloc] init];
     inputField.translatesAutoresizingMaskIntoConstraints = NO;
     inputField.bezeled = NO;
     inputField.drawsBackground = NO;
-    inputField.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
+    inputField.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
     inputField.textColor = [NSColor whiteColor];
     inputField.alignment = NSTextAlignmentCenter;
     [capsuleBg addSubview:inputField];
-    
+
     NSTextField *xSuffix = [NSTextField labelWithString:@"x"];
     xSuffix.translatesAutoresizingMaskIntoConstraints = NO;
     xSuffix.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    xSuffix.textColor = [NSColor whiteColor];
+    xSuffix.textColor = [NSColor colorWithWhite:1.0 alpha:0.7];
     [row addSubview:xSuffix];
-    
-    // Block-safe UI updater
+
+    // 3. Quick Preset Pills: 0.5x, 1x, 1.25x, 1.5x, 2x
+    NSStackView *presetStack = [[NSStackView alloc] init];
+    presetStack.translatesAutoresizingMaskIntoConstraints = NO;
+    presetStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    presetStack.distribution = NSStackViewDistributionFillEqually;
+    presetStack.spacing = 6;
+    [row addSubview:presetStack];
+
+    NSArray<NSNumber *> *presets = @[@0.5, @1.0, @1.25, @1.5, @2.0];
+    NSArray<NSString *> *presetTitles = @[@"0.5x", @"1x", @"1.25x", @"1.5x", @"2x"];
+    NSMutableArray<NSButton *> *presetButtons = [NSMutableArray array];
+
+    for (NSUInteger i = 0; i < presets.count; i++) {
+        NSButton *btn = [NSButton buttonWithTitle:presetTitles[i] target:self action:@selector(onSpeedPresetClicked:)];
+        btn.bordered = NO;
+        btn.translatesAutoresizingMaskIntoConstraints = NO;
+        btn.wantsLayer = YES;
+        btn.layer.cornerRadius = 6.0;
+        btn.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.08].CGColor;
+        btn.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+        btn.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.85];
+        objc_setAssociatedObject(btn, "preset_speed", presets[i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [btn.heightAnchor constraintEqualToConstant:24].active = YES;
+        [presetStack addArrangedSubview:btn];
+        [presetButtons addObject:btn];
+    }
+
     __weak typeof(slider) weakSlider = slider;
     __weak typeof(inputField) weakInputField = inputField;
-    
+    NSArray<NSButton *> *capturedButtons = [presetButtons copy];
+
     __block BOOL isUpdating = NO;
-    
+
     void (^updateUI)(double speed) = ^(double speed) {
         if (isUpdating) return;
         isUpdating = YES;
-        
-        // Format to 2 decimal places, but strip trailing zeros
+
         NSString *speedStr = [NSString stringWithFormat:@"%.2f", speed];
         if ([speedStr hasSuffix:@".00"]) {
             speedStr = [speedStr substringToIndex:speedStr.length - 3];
@@ -1520,25 +1514,32 @@ static NSButton *MRCreateSwitch(void) {
             speedStr = [speedStr substringToIndex:speedStr.length - 1];
         }
         weakInputField.stringValue = speedStr;
-        
-        // Update slider exponent: v = log2(speed)
+
         double v = log2(speed);
         if (v < -2.0) v = -2.0;
         if (v > 4.0) v = 4.0;
         weakSlider.doubleValue = v;
-        
+
+        for (NSButton *btn in capturedButtons) {
+            NSNumber *p = objc_getAssociatedObject(btn, "preset_speed");
+            BOOL isActive = (fabs(p.doubleValue - speed) < 0.01);
+            btn.layer.backgroundColor = isActive
+                ? [[NSColor controlAccentColor] colorWithAlphaComponent:0.85].CGColor
+                : [NSColor colorWithWhite:1.0 alpha:0.08].CGColor;
+            btn.contentTintColor = isActive ? [NSColor whiteColor] : [NSColor colorWithWhite:1.0 alpha:0.82];
+        }
+
         isUpdating = NO;
     };
-    
+
     slider.target = self;
     slider.action = @selector(onSpeedSliderChanged:);
     objc_setAssociatedObject(slider, "update_block", updateUI, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    
+
     inputField.target = self;
     inputField.action = @selector(onSpeedTextChanged:);
     objc_setAssociatedObject(inputField, "update_block", updateUI, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    
-    // Register observation
+
     [[MRCocoaBindingUserDefault sharedDefault] onChange:^(id _Nonnull val, BOOL * _Nonnull r) {
         double speed = [val doubleValue];
         if (speed <= 0.0) speed = 1.0;
@@ -1546,39 +1547,38 @@ static NSButton *MRCreateSwitch(void) {
             updateUI(speed);
         });
     } forKey:@"playback_speed" init:YES];
-    
-    // Constraints matching precisely 288pt content area width
+
     [NSLayoutConstraint activateConstraints:@[
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:2],
-        [slider.topAnchor constraintEqualToAnchor:row.topAnchor constant:4],
-        [slider.widthAnchor constraintEqualToConstant:200],
-        
-        [lbl025.leadingAnchor constraintEqualToAnchor:slider.leadingAnchor constant:2],
-        [lbl025.topAnchor constraintEqualToAnchor:slider.bottomAnchor constant:1],
-        
-        [lbl1.centerXAnchor constraintEqualToAnchor:slider.leadingAnchor constant:67],
-        [lbl1.topAnchor constraintEqualToAnchor:slider.bottomAnchor constant:1],
-        
-        [lbl4.centerXAnchor constraintEqualToAnchor:slider.leadingAnchor constant:133],
-        [lbl4.topAnchor constraintEqualToAnchor:slider.bottomAnchor constant:1],
-        
-        [lbl16.trailingAnchor constraintEqualToAnchor:slider.trailingAnchor constant:-2],
-        [lbl16.topAnchor constraintEqualToAnchor:slider.bottomAnchor constant:1],
-        
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [slider.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [slider.trailingAnchor constraintEqualToAnchor:capsuleBg.leadingAnchor constant:-10],
+
         [capsuleBg.centerYAnchor constraintEqualToAnchor:slider.centerYAnchor],
-        [capsuleBg.trailingAnchor constraintEqualToAnchor:xSuffix.leadingAnchor constant:-6],
-        [capsuleBg.widthAnchor constraintEqualToConstant:50],
+        [capsuleBg.trailingAnchor constraintEqualToAnchor:xSuffix.leadingAnchor constant:-4],
+        [capsuleBg.widthAnchor constraintEqualToConstant:48],
         [capsuleBg.heightAnchor constraintEqualToConstant:22],
-        
+
         [inputField.leadingAnchor constraintEqualToAnchor:capsuleBg.leadingAnchor constant:2],
         [inputField.trailingAnchor constraintEqualToAnchor:capsuleBg.trailingAnchor constant:-2],
         [inputField.centerYAnchor constraintEqualToAnchor:capsuleBg.centerYAnchor],
-        
-        [xSuffix.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-2],
+
+        [xSuffix.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
         [xSuffix.centerYAnchor constraintEqualToAnchor:slider.centerYAnchor],
+
+        [presetStack.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [presetStack.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [presetStack.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-10],
     ]];
-    
+
     return row;
+}
+
+- (void)onSpeedPresetClicked:(NSButton *)sender
+{
+    NSNumber *speed = objc_getAssociatedObject(sender, "preset_speed");
+    if (speed) {
+        [MRCocoaBindingUserDefault setPlayback_speed:speed.doubleValue];
+    }
 }
 
 - (void)onSpeedSliderChanged:(NSSlider *)sender
@@ -1586,9 +1586,9 @@ static NSButton *MRCreateSwitch(void) {
     double exponent = sender.doubleValue;
     double speed = pow(2, exponent);
     speed = round(speed * 100.0) / 100.0;
-    
+
     [MRCocoaBindingUserDefault setPlayback_speed:speed];
-    
+
     void (^updateUI)(double) = objc_getAssociatedObject(sender, "update_block");
     if (updateUI) {
         updateUI(speed);
@@ -1601,208 +1601,69 @@ static NSButton *MRCreateSwitch(void) {
     if (speed < 0.25) speed = 0.25;
     if (speed > 16.0) speed = 16.0;
     speed = round(speed * 100.0) / 100.0;
-    
+
     [MRCocoaBindingUserDefault setPlayback_speed:speed];
-    
+
     void (^updateUI)(double) = objc_getAssociatedObject(sender, "update_block");
     if (updateUI) {
         updateUI(speed);
     }
 }
 
-- (NSView *)createDecodingGroupedCard
+#pragma mark - Decoding Card Rows
+
+- (NSArray<NSView *> *)buildDecodingCardRows
 {
-    NSView *card = [[NSView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.wantsLayer = YES;
-    card.layer.cornerRadius = 10;
-    card.layer.backgroundColor = [NSColor colorWithWhite:0.18 alpha:0.35].CGColor;
-    card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [NSColor colorWithWhite:0.3 alpha:0.18].CGColor;
-    
-    NSStackView *cardStack = [[NSStackView alloc] init];
-    cardStack.translatesAutoresizingMaskIntoConstraints = NO;
-    cardStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    cardStack.alignment = NSLayoutAttributeLeading;
-    cardStack.spacing = 0;
-    cardStack.edgeInsets = NSEdgeInsetsMake(0, 16, 0, 16);
-    [card addSubview:cardStack];
-    
-    id (^createCardRowForObject)(NSString *, id, NSString *) = ^id(NSString *title, id targetObj, NSString *kp) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
-        [row addSubview:label];
-        
-        NSButton *toggle = MRCreateSwitch();
-        if (targetObj && kp) {
-            [toggle bind:NSValueBinding
-                toObject:targetObj
-             withKeyPath:kp
-                 options:nil];
-        }
-        [row addSubview:toggle];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-            [toggle.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-        ]];
-        
-        return row;
-    };
+    NSView *hwRow = [self createBoundSwitchRowWithLabel:@"硬件解码" defaultKey:@"use_hw" toolTip:nil];
+    NSView *copyHwRow = [self createBoundSwitchRowWithLabel:@"拷贝硬解帧数据" defaultKey:@"copy_hw_frame" toolTip:nil];
 
-    id (^createCardRow)(NSString *, NSString *) = ^id(NSString *title, NSString *keyPath) {
-        return createCardRowForObject(title, [NSUserDefaultsController sharedUserDefaultsController], [NSString stringWithFormat:@"values.%@", keyPath]);
-    };
+    NSPopUpButton *pixFmtPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSArray<NSString *> *pixItems = @[@"fcc-_es2", @"fcc-0rgb", @"fcc-argb", @"fcc-bgr0", @"fcc-bgra", @"fcc-i420", @"fcc-nv12", @"fcc-uyvy", @"fcc-rv16", @"fcc-yuv2"];
+    NSArray<NSNumber *> *pixTags = @[@0, @8, @7, @6, @5, @2, @1, @3, @9, @4];
+    for (NSUInteger i = 0; i < pixItems.count; i++) {
+        [pixFmtPopUp addItemWithTitle:pixItems[i]];
+        pixFmtPopUp.itemArray[i].tag = pixTags[i].integerValue;
+    }
+    [pixFmtPopUp bind:NSSelectedValueBinding
+             toObject:[NSUserDefaultsController sharedUserDefaultsController]
+          withKeyPath:@"values.overlay_format"
+              options:nil];
+    NSView *pixelFormatRow = [self createPopUpRowWithLabel:@"软解像素格式" popUpButton:pixFmtPopUp];
 
-    id (^createDropdownRow)(NSString *, NSString *, NSArray<NSString *> *, NSArray<NSNumber *> *) = ^id(NSString *title, NSString *keyPath, NSArray<NSString *> *items, NSArray<NSNumber *> *tags) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
-        [row addSubview:label];
-        
-        NSPopUpButton *popUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-        popUp.translatesAutoresizingMaskIntoConstraints = NO;
-        popUp.bezelStyle = NSBezelStyleRounded;
-        popUp.controlSize = NSControlSizeSmall;
-        
-        for (NSUInteger i = 0; i < items.count; i++) {
-            [popUp addItemWithTitle:items[i]];
-            if (i < tags.count) {
-                [popUp itemAtIndex:i].tag = [tags[i] integerValue];
-            }
-        }
-        
-        [popUp bind:NSSelectedValueBinding
-           toObject:[NSUserDefaultsController sharedUserDefaultsController]
-        withKeyPath:[NSString stringWithFormat:@"values.%@", keyPath]
-            options:nil];
-        [row addSubview:popUp];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [popUp.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-            [popUp.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [popUp.widthAnchor constraintEqualToConstant:100]
-        ]];
-        
-        return row;
-    };
-    
-    id (^createSeparator)(void) = ^id(void) {
-        NSView *sep = [[NSView alloc] init];
-        sep.translatesAutoresizingMaskIntoConstraints = NO;
-        sep.wantsLayer = YES;
-        sep.layer.backgroundColor = [NSColor colorWithWhite:0.3 alpha:0.15].CGColor;
-        [sep.heightAnchor constraintEqualToConstant:1].active = YES;
-        return sep;
-    };
-    
-    id (^createCardSegmentedRow)(NSString *, NSString *, NSArray<NSString *> *, NSArray<NSNumber *> *) = ^id(NSString *title, NSString *keyPath, NSArray<NSString *> *items, NSArray<NSNumber *> *tags) {
-        NSView *row = [[NSView alloc] init];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        [row.heightAnchor constraintEqualToConstant:38].active = YES;
-        
-        NSTextField *label = [[NSTextField alloc] init];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.bezeled = NO;
-        label.drawsBackground = NO;
-        label.editable = NO;
-        label.selectable = NO;
-        label.stringValue = title;
-        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-        label.textColor = [NSColor whiteColor];
-        [row addSubview:label];
-        
-        NSSegmentedControl *seg = [self createSegmentedWithItems:items defaultKey:keyPath tags:tags];
-        [row addSubview:seg];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [seg.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-            [seg.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-        ]];
-        
-        return row;
-    };
-    
-    NSView *row1 = createCardRow(@"Hardware Decoding", @"use_hw");
-    NSView *sep_hw = createSeparator();
-    NSView *copyHwRow = createCardRow(@"Copy Hardware Dec Data", @"copy_hw_frame");
-    NSView *pixelFormatRow = createDropdownRow(@"Software Pixel Format", @"overlay_format",
-                                               @[@"fcc-_es2", @"fcc-0rgb", @"fcc-argb", @"fcc-bgr0", @"fcc-bgra", @"fcc-i420", @"fcc-nv12", @"fcc-uyvy", @"fcc-rv16", @"fcc-yuv2"],
-                                               @[@0, @8, @7, @6, @5, @2, @1, @3, @9, @4]);
-    NSView *sep1 = createSeparator();
-    NSView *row2 = createCardSegmentedRow(@"Deinterlace", @"deinterlace", @[@"Off", @"bwdif", @"yadif", @"field"], @[@0, @1, @2, @3]);
-    NSView *sep2 = createSeparator();
-    NSView *row3 = createCardRow(@"HDR", @"open_hdr");
-    
+    NSSegmentedControl *deintSeg = [self createSegmentedWithItems:@[@"关", @"bwdif", @"yadif", @"field"]
+                                                       defaultKey:@"deinterlace"
+                                                             tags:@[@0, @1, @2, @3]];
+    NSView *deintRow = [self createSegmentedRowWithLabel:@"反交错" segmented:deintSeg];
+    NSView *hdrRow = [self createBoundSwitchRowWithLabel:@"HDR 渲染" defaultKey:@"open_hdr" toolTip:nil];
+
+    // Container holding mutually-exclusive copyHwRow / pixelFormatRow so divider stays clean
+    NSView *hwSubContainer = [[NSView alloc] init];
+    hwSubContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    [hwSubContainer.heightAnchor constraintEqualToConstant:36].active = YES;
+    [hwSubContainer addSubview:copyHwRow];
+    [hwSubContainer addSubview:pixelFormatRow];
+    [NSLayoutConstraint activateConstraints:@[
+        [copyHwRow.leadingAnchor constraintEqualToAnchor:hwSubContainer.leadingAnchor],
+        [copyHwRow.trailingAnchor constraintEqualToAnchor:hwSubContainer.trailingAnchor],
+        [copyHwRow.topAnchor constraintEqualToAnchor:hwSubContainer.topAnchor],
+        [copyHwRow.bottomAnchor constraintEqualToAnchor:hwSubContainer.bottomAnchor],
+        [pixelFormatRow.leadingAnchor constraintEqualToAnchor:hwSubContainer.leadingAnchor],
+        [pixelFormatRow.trailingAnchor constraintEqualToAnchor:hwSubContainer.trailingAnchor],
+        [pixelFormatRow.topAnchor constraintEqualToAnchor:hwSubContainer.topAnchor],
+        [pixelFormatRow.bottomAnchor constraintEqualToAnchor:hwSubContainer.bottomAnchor],
+    ]];
+
     __weak NSView *weakCopyHwRow = copyHwRow;
     __weak NSView *weakPixelFormatRow = pixelFormatRow;
-    [[MRCocoaBindingUserDefault sharedDefault] onChange:^(id  _Nonnull val, BOOL * _Nonnull r) {
+    [[MRCocoaBindingUserDefault sharedDefault] onChange:^(id _Nonnull val, BOOL * _Nonnull r) {
         BOOL isHwOn = [val boolValue];
         dispatch_async(dispatch_get_main_queue(), ^{
             weakCopyHwRow.hidden = !isHwOn;
             weakPixelFormatRow.hidden = isHwOn;
         });
     } forKey:@"use_hw" init:YES];
-    
-    [cardStack addArrangedSubview:row1];
-    [cardStack addArrangedSubview:sep_hw];
-    [cardStack addArrangedSubview:copyHwRow];
-    [cardStack addArrangedSubview:pixelFormatRow];
-    [cardStack addArrangedSubview:sep1];
-    [cardStack addArrangedSubview:row2];
-    [cardStack addArrangedSubview:sep2];
-    [cardStack addArrangedSubview:row3];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [cardStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-        [cardStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [cardStack.topAnchor constraintEqualToAnchor:card.topAnchor],
-        [cardStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
-        
-        [sep_hw.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep_hw.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        
-        [sep1.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep1.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        
-        [sep2.leadingAnchor constraintEqualToAnchor:cardStack.leadingAnchor constant:16],
-        [sep2.trailingAnchor constraintEqualToAnchor:cardStack.trailingAnchor constant:-16],
-        
-        [row1.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [copyHwRow.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [pixelFormatRow.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [row2.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32],
-        [row3.widthAnchor constraintEqualToAnchor:cardStack.widthAnchor constant:-32]
-    ]];
-    
-    return card;
+
+    return @[hwRow, hwSubContainer, deintRow, hdrRow];
 }
 
 - (void)setDeinterlace:(int)deinterlace
