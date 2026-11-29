@@ -821,6 +821,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 {
     NSDictionary *info = notifi.userInfo;
     NSArray *links = info[@"links"];
+    BOOL isLive = [info[@"isLive"] boolValue];
     NSMutableArray *videos = [NSMutableArray array];
     
     for (NSString *link in links) {
@@ -840,7 +841,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         
         if (hasM3U) {
             // Parse M3U playlists and expand into individual stream URLs
-            [self expandM3UPlaylists:videos];
+            [self expandM3UPlaylists:videos isLive:isLive];
             return;
         }
         
@@ -849,6 +850,11 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [self.playlistBookmarks removeAllObjects];
         [self.playlistMeta removeAllObjects];
         [self.playList addObjectsFromArray:videos];
+        if (isLive) {
+            for (NSString *link in videos) {
+                self.playlistMeta[link] = @{@"isLive": @(YES)};
+            }
+        }
         [self savePlaylist];
         [self onStop];
         [self playFirstIfNeed];
@@ -857,7 +863,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 #pragma mark - M3U Playlist Expansion
 
-- (void)expandM3UPlaylists:(NSArray<NSString *> *)urls
+- (void)expandM3UPlaylists:(NSArray<NSString *> *)urls isLive:(BOOL)isLive
 {
     [self.playList removeAllObjects];
     [self.playlistMeta removeAllObjects];
@@ -880,13 +886,17 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                             allMeta[itemURL] = @{
                                 @"title": item[@"title"] ?: @"",
                                 @"logo": item[@"logo"] ?: @"",
-                                @"group": item[@"group"] ?: @""
+                                @"group": item[@"group"] ?: @"",
+                                @"isLive": @(isLive)
                             };
                         }
                     }
                 } else {
                     // Fallback: add the M3U URL itself as a single item
                     [allURLs addObject:url];
+                    if (isLive) {
+                        allMeta[url] = @{@"isLive": @(YES)};
+                    }
                     NSLog(@"[M3U] Failed to parse playlist, adding as raw URL: %@ (error: %@)", url, error);
                 }
                 
@@ -900,6 +910,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         } else {
             // Non-M3U URL — add directly
             [allURLs addObject:url];
+            if (isLive) {
+                allMeta[url] = @{@"isLive": @(YES)};
+            }
             pendingCount--;
         }
     }
@@ -1109,16 +1122,22 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                 [self.player stopPictureInPicture];
             }
             [self.view.window makeKeyAndOrderFront:nil];
-            NSDictionary *dic = @{@"links": @[liveURL]};
+            NSDictionary *dic = @{@"links": @[liveURL], @"isLive": @(YES)};
             POST_NOTIFICATION(kPlayNetMovieNotificationName_G, self, dic);
         };
 
-        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
         NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 980, 660)
                                                     styleMask:mask
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
         win.title = @"Aura 影视库";
+        win.titleVisibility = NSWindowTitleHidden;
+        win.titlebarAppearsTransparent = YES;
+        if (@available(macOS 11.0, *)) {
+            win.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+        win.backgroundColor = [NSColor colorWithRed:0.07 green:0.08 blue:0.10 alpha:1.0];
         win.minSize = NSMakeSize(760, 520);
         win.releasedWhenClosed = NO;
         if (@available(macOS 10.14, *)) {
@@ -2243,7 +2262,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         return;
     }
     [self destroyPlayer];
-    BOOL isLive = [urlStr hasPrefix:@"rtmp"] || [urlStr hasPrefix:@"rtsp"];
+    BOOL isLive = [self.playlistMeta[urlStr][@"isLive"] boolValue];
     [self perpareFSPlayer:urlStr hwaccel:[self preferHW] isLive:isLive];
     // Use metadata title if available, otherwise fall back to lastPathComponent
     NSString *metaTitle = self.playlistMeta[urlStr][@"title"];
