@@ -117,7 +117,7 @@ static const CGFloat kSettingsCardInsetH = 12.0;
 
 - (NSView *)hitTest:(NSPoint)point
 {
-    return NSPointInRect(point, self.frame) ? self : nil;
+    return [super hitTest:point] ? self : nil;
 }
 
 @end
@@ -141,7 +141,7 @@ static NSButton *MRCreateSwitch(void) {
 
 @property (nonatomic, strong) NSScrollView *scrollView;
 
-@property (nonatomic, strong) NSView *bottomTabBar;
+@property (nonatomic, strong) NSView *tabBar;
 @property (nonatomic, strong) MRSettingsTabButton *videoTabBtn;
 @property (nonatomic, strong) MRSettingsTabButton *audioTabBtn;
 @property (nonatomic, strong) MRSettingsTabButton *subtitleTabBtn;
@@ -202,18 +202,18 @@ static NSButton *MRCreateSwitch(void) {
     leftBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.12].CGColor;
     [self.view addSubview:leftBorder];
 
-    // 2. Bottom Fixed Tab Bar Container
-    self.bottomTabBar = [[NSView alloc] init];
-    self.bottomTabBar.translatesAutoresizingMaskIntoConstraints = NO;
-    self.bottomTabBar.wantsLayer = YES;
-    self.bottomTabBar.layer.backgroundColor = [NSColor colorWithWhite:0.05 alpha:0.42].CGColor;
-    [self.view addSubview:self.bottomTabBar];
+    // 2. Fixed top tab bar
+    self.tabBar = [[NSView alloc] init];
+    self.tabBar.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tabBar.wantsLayer = YES;
+    self.tabBar.layer.backgroundColor = [NSColor colorWithWhite:0.05 alpha:0.42].CGColor;
+    [self.view addSubview:self.tabBar];
 
     NSView *bottomBorder = [[NSView alloc] init];
     bottomBorder.translatesAutoresizingMaskIntoConstraints = NO;
     bottomBorder.wantsLayer = YES;
     bottomBorder.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.12].CGColor;
-    [self.bottomTabBar addSubview:bottomBorder];
+    [self.tabBar addSubview:bottomBorder];
 
     // 3. Tab Buttons with SF Symbols
     self.videoTabBtn = [[MRSettingsTabButton alloc] initWithTitle:@"视频" symbolName:@"film"];
@@ -241,8 +241,9 @@ static NSButton *MRCreateSwitch(void) {
     tabsStack.translatesAutoresizingMaskIntoConstraints = NO;
     for (NSView *btn in self.tabButtons) {
         [tabsStack addArrangedSubview:btn];
+        [btn.heightAnchor constraintEqualToAnchor:tabsStack.heightAnchor].active = YES;
     }
-    [self.bottomTabBar addSubview:tabsStack];
+    [self.tabBar addSubview:tabsStack];
 
     // 4. Scroll View for Content Area
     self.scrollView = [[NSScrollView alloc] init];
@@ -261,25 +262,25 @@ static NSButton *MRCreateSwitch(void) {
         [leftBorder.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [leftBorder.widthAnchor constraintEqualToConstant:1.0],
 
-        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.scrollView.topAnchor constraintEqualToAnchor:self.tabBar.bottomAnchor],
         [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [self.bottomTabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.bottomTabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.bottomTabBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.bottomTabBar.heightAnchor constraintEqualToConstant:68],
+        [self.tabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.tabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.tabBar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.tabBar.heightAnchor constraintEqualToConstant:68],
 
-        [bottomBorder.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor],
-        [bottomBorder.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor],
-        [bottomBorder.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor],
+        [bottomBorder.bottomAnchor constraintEqualToAnchor:self.tabBar.bottomAnchor],
+        [bottomBorder.leadingAnchor constraintEqualToAnchor:self.tabBar.leadingAnchor],
+        [bottomBorder.trailingAnchor constraintEqualToAnchor:self.tabBar.trailingAnchor],
         [bottomBorder.heightAnchor constraintEqualToConstant:0.5],
 
-        [tabsStack.topAnchor constraintEqualToAnchor:self.bottomTabBar.topAnchor constant:6],
-        [tabsStack.leadingAnchor constraintEqualToAnchor:self.bottomTabBar.leadingAnchor constant:8],
-        [tabsStack.trailingAnchor constraintEqualToAnchor:self.bottomTabBar.trailingAnchor constant:-8],
-        [tabsStack.bottomAnchor constraintEqualToAnchor:self.bottomTabBar.bottomAnchor constant:-12]
+        [tabsStack.topAnchor constraintEqualToAnchor:self.tabBar.topAnchor constant:6],
+        [tabsStack.leadingAnchor constraintEqualToAnchor:self.tabBar.leadingAnchor constant:8],
+        [tabsStack.trailingAnchor constraintEqualToAnchor:self.tabBar.trailingAnchor constant:-8],
+        [tabsStack.bottomAnchor constraintEqualToAnchor:self.tabBar.bottomAnchor constant:-6]
     ]];
 
     // 5. Instantiate Track Popup Buttons
