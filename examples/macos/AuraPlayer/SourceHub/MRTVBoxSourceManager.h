@@ -65,6 +65,9 @@ typedef void (^MRTVBoxImageCompletion)(NSImage * _Nullable image);
 /// Cached asynchronous poster image loader.
 - (void)loadImageWithURLString:(nullable NSString *)urlString completion:(MRTVBoxImageCompletion)completion;
 
+/// Resolve web share URLs (e.g. /share/...) into direct playable .m3u8 / .mp4 stream URLs if needed.
+- (void)resolvePlayableURL:(NSString *)rawURL completion:(void (^)(NSString *resolvedURL))completion;
+
 @end
 
 NS_ASSUME_NONNULL_END

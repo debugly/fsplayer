@@ -780,4 +780,63 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
     }] resume];
 }
 
+#pragma mark - Web Share Page M3U8 Resolver
+
++ (BOOL)isDirectMediaStreamURL:(NSString *)urlString
+{
+    NSString *lower = urlString.lowercaseString;
+    for (NSString *ext in @[@".m3u8", @".mp4", @".flv", @".mkv", @".ts", @".mov", @"rtmp://", @"rtsp://"]) {
+        if ([lower containsString:ext]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)resolvePlayableURL:(NSString *)rawURL completion:(void (^)(NSString *resolvedURL))completion
+{
+    if (rawURL.length == 0 || [MRTVBoxSourceManager isDirectMediaStreamURL:rawURL]) {
+        if (completion) completion(rawURL);
+        return;
+    }
+
+    NSURL *pageURL = [NSURL URLWithString:rawURL];
+    if (!pageURL) {
+        if (completion) completion(rawURL);
+        return;
+    }
+
+    [[self.session dataTaskWithURL:pageURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSString *extracted = nil;
+        if (!error && data.length > 0) {
+            NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (html.length > 0) {
+                html = [html stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];
+                // Match var main = "...m3u8..." or any quoted "...m3u8..." URL in the share page
+                NSArray<NSString *> *patterns = @[
+                    @"var\\s+main\\s*=\\s*[\"']([^\"']+\\.m3u8[^\"']*)[\"']",
+                    @"[\"']((?:https?://|/)[^\"'\\s]+\\.m3u8[^\"'\\s]*)[\"']"
+                ];
+                for (NSString *pat in patterns) {
+                    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pat options:NSRegularExpressionCaseInsensitive error:nil];
+                    NSTextCheckingResult *match = [re firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+                    if (match && match.numberOfRanges > 1) {
+                        NSString *candidate = [html substringWithRange:[match rangeAtIndex:1]];
+                        if ([candidate hasPrefix:@"http://"] || [candidate hasPrefix:@"https://"]) {
+                            extracted = candidate;
+                        } else if ([candidate hasPrefix:@"/"]) {
+                            NSURL *resolved = [NSURL URLWithString:candidate relativeToURL:pageURL];
+                            extracted = resolved.absoluteString;
+                        }
+                        if (extracted.length > 0) break;
+                    }
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(extracted.length > 0 ? extracted : rawURL);
+        });
+    }] resume];
+}
+
 @end

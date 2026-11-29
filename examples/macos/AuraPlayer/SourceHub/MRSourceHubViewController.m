@@ -795,23 +795,33 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         }
     };
     detailVC.onPlayEpisode = ^(MRTVBoxVodItem *vodItem, MRTVBoxPlaySource *playSource, NSInteger episodeIndex) {
-        NSMutableArray<NSString *> *urls = [NSMutableArray array];
-        NSMutableDictionary<NSString *, NSDictionary *> *meta = [NSMutableDictionary dictionary];
-        for (MRTVBoxPlayEpisode *ep in playSource.episodes) {
-            [urls addObject:ep.url];
-            NSString *epTitle = [NSString stringWithFormat:@"%@ - %@", vodItem.vodName, ep.title];
-            meta[ep.url] = @{
-                @"title": epTitle,
-                @"logo": vodItem.vodPic ?: @"",
-                @"group": playSource.sourceName ?: @""
-            };
-        }
+        NSInteger targetIdx = (episodeIndex >= 0 && episodeIndex < (NSInteger)playSource.episodes.count) ? episodeIndex : 0;
+        MRTVBoxPlayEpisode *selectedEp = playSource.episodes[targetIdx];
+
         if (weakDetail) {
             [weakSelf dismissViewController:weakDetail];
         }
-        if (weakSelf.onPlayBatch && urls.count > 0) {
-            weakSelf.onPlayBatch(urls, meta, episodeIndex);
-        }
+
+        [weakSelf setLoading:YES status:[NSString stringWithFormat:@"正在准备播放「%@ - %@」…", vodItem.vodName, selectedEp.title]];
+        [[MRTVBoxSourceManager sharedManager] resolvePlayableURL:selectedEp.url completion:^(NSString *resolvedURL) {
+            [weakSelf setLoading:NO status:[NSString stringWithFormat:@"正在播放：%@ - %@", vodItem.vodName, selectedEp.title]];
+            NSMutableArray<NSString *> *urls = [NSMutableArray array];
+            NSMutableDictionary<NSString *, NSDictionary *> *meta = [NSMutableDictionary dictionary];
+            for (NSUInteger i = 0; i < playSource.episodes.count; i++) {
+                MRTVBoxPlayEpisode *ep = playSource.episodes[i];
+                NSString *finalURL = (i == (NSUInteger)targetIdx) ? resolvedURL : ep.url;
+                [urls addObject:finalURL];
+                NSString *epTitle = [NSString stringWithFormat:@"%@ - %@", vodItem.vodName, ep.title];
+                meta[finalURL] = @{
+                    @"title": epTitle,
+                    @"logo": vodItem.vodPic ?: @"",
+                    @"group": playSource.sourceName ?: @""
+                };
+            }
+            if (weakSelf.onPlayBatch && urls.count > 0) {
+                weakSelf.onPlayBatch(urls, meta, targetIdx);
+            }
+        }];
     };
 
     [self presentViewControllerAsSheet:detailVC];

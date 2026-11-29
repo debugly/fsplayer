@@ -124,6 +124,20 @@ static NSString *MRSafeString(id value) {
         }
     }
 
+    // Sort play sources so direct m3u8/mp4 lines (e.g. lzm3u8, ffm3u8) come before web /share/ lines
+    [sources sortUsingComparator:^NSComparisonResult(MRTVBoxPlaySource *a, MRTVBoxPlaySource *b) {
+        BOOL aIsM3U8 = ([a.sourceName.lowercaseString containsString:@"m3u8"] ||
+                        [a.episodes.firstObject.url.lowercaseString containsString:@".m3u8"] ||
+                        [a.episodes.firstObject.url.lowercaseString containsString:@".mp4"]);
+        BOOL bIsM3U8 = ([b.sourceName.lowercaseString containsString:@"m3u8"] ||
+                        [b.episodes.firstObject.url.lowercaseString containsString:@".m3u8"] ||
+                        [b.episodes.firstObject.url.lowercaseString containsString:@".mp4"]);
+        if (aIsM3U8 != bIsM3U8) {
+            return aIsM3U8 ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return NSOrderedSame;
+    }];
+
     return sources;
 }
 
