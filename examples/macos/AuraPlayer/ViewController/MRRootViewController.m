@@ -68,26 +68,6 @@ static NSString *MRFormatPlayedTime(double currentPosition, double duration) {
 
 @class MRVolumeHoverPillView;
 
-@interface MROverlayView : NSView
-@property (nonatomic, copy) void (^onClickOutside)(void);
-@property (nonatomic, weak) NSView *innerPanelView;
-@end
-
-@implementation MROverlayView
-
-- (void)mouseDown:(NSEvent *)event {
-    NSPoint locationInView = [self convertPoint:[event locationInWindow] fromView:nil];
-    if (self.innerPanelView && !NSPointInRect(locationInView, self.innerPanelView.frame)) {
-        if (self.onClickOutside) {
-            self.onClickOutside();
-        }
-    } else {
-        [super mouseDown:event];
-    }
-}
-
-@end
-
 @interface MRRootViewController ()<MRDragViewDelegate,MRTrackingViewDelegate,NSMenuDelegate,FSVideoRenderingDelegate>
 @property (nonatomic, strong) NSVisualEffectView *playerTitleBar;
 @property (nonatomic, strong) NSTextField *playerTitleLabel;
@@ -134,8 +114,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 @property (nonatomic, assign) MRSidebarType activeSidebarType;
 @property (nonatomic, strong) MRPlaylistViewController *playlistVC;
 
-@property (nonatomic, strong) MROverlayView *sidebarOverlayView;
-@property (nonatomic, strong) NSLayoutConstraint *sidebarTrailingConstraint;
+@property (nonatomic, weak) NSView *activeSidebarPanel;
 @property (nonatomic, strong) NSView *leftScreenshotPillView;
 @property (nonatomic, strong) MRHoverColorButton *screenshotBtn;
 @property (nonatomic, strong) MRHoverColorButton *recordBtn;
@@ -371,6 +350,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     self.playedTimeLb.stringValue = @"--:-- / --:--";
     
     [self loadSavedPlaylist];
+    [self presentSidebarWithType:MRSidebarTypePlaylist];
 }
 
 - (void)_appWillTerminate:(NSNotification *)notifi
@@ -741,7 +721,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [leftControlStack addArrangedSubview:pipPill];
     
     self.leftScreenshotPillView = leftControlStack;
-    [self.view addSubview:self.leftScreenshotPillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
+    [self.playerContainer addSubview:self.leftScreenshotPillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
     self.leftScreenshotPillView.alphaValue = self.playerCtrlPanel.alphaValue;
     
     [NSLayoutConstraint activateConstraints:@[
@@ -751,8 +731,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [recordPill.heightAnchor constraintEqualToConstant:54],
         [pipPill.widthAnchor constraintEqualToConstant:54],
         [pipPill.heightAnchor constraintEqualToConstant:54],
-        [self.leftScreenshotPillView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
-        [self.leftScreenshotPillView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]
+        [self.leftScreenshotPillView.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor constant:24],
+        [self.leftScreenshotPillView.centerYAnchor constraintEqualToAnchor:self.playerContainer.centerYAnchor]
     ]];
 }
 
@@ -1165,100 +1145,28 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 - (void)presentSidebarWithType:(MRSidebarType)type
 {
-    NSViewController *vc = [self viewControllerForSidebarType:type];
-    NSView *panel = vc.view;
+    NSView *panel = [self viewControllerForSidebarType:type].view;
+    [self.activeSidebarPanel removeFromSuperview];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
-    
-    // If overlay already exists (swapping between Settings & Playlist)
-    if (self.sidebarOverlayView) {
-        if (self.sidebarOverlayView.innerPanelView) {
-            [self.sidebarOverlayView.innerPanelView removeFromSuperview];
-        }
-        self.sidebarOverlayView.innerPanelView = panel;
-        [self.sidebarOverlayView addSubview:panel];
-        
-        NSLayoutConstraint *widthConstraint = [panel.widthAnchor constraintEqualToConstant:320];
-        NSLayoutConstraint *topConstraint = [panel.topAnchor constraintEqualToAnchor:self.sidebarOverlayView.topAnchor];
-        NSLayoutConstraint *bottomConstraint = [panel.bottomAnchor constraintEqualToAnchor:self.sidebarOverlayView.bottomAnchor];
-        NSLayoutConstraint *trailingConstraint = [panel.trailingAnchor constraintEqualToAnchor:self.sidebarOverlayView.trailingAnchor constant:0];
-        [NSLayoutConstraint activateConstraints:@[widthConstraint, topConstraint, bottomConstraint, trailingConstraint]];
-        self.sidebarTrailingConstraint = trailingConstraint;
-        self.activeSidebarType = type;
-        return;
-    }
-    
-    // Create full screen overlay view
-    MROverlayView *overlay = [[MROverlayView alloc] initWithFrame:self.view.bounds];
-    overlay.translatesAutoresizingMaskIntoConstraints = NO;
-    overlay.wantsLayer = YES;
-    overlay.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.0].CGColor;
-    [self.view addSubview:overlay];
-    self.sidebarOverlayView = overlay;
-    [self toggleTitleBar:YES];
-    self.activeSidebarType = type;
-    
-    // Fill superview constraints for overlay
+    [self.siderBarContainer addSubview:panel];
+    self.siderBarWidthConstraint.constant = 320;
     [NSLayoutConstraint activateConstraints:@[
-        [overlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [overlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [overlay.topAnchor constraintEqualToAnchor:self.playerTitleBar.bottomAnchor],
-        [overlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [panel.leadingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
+        [panel.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.trailingAnchor],
+        [panel.topAnchor constraintEqualToAnchor:self.siderBarContainer.topAnchor],
+        [panel.bottomAnchor constraintEqualToAnchor:self.siderBarContainer.bottomAnchor],
     ]];
-    
-    // Set up click outside callback
-    __weakSelf__
-    overlay.onClickOutside = ^{
-        __strongSelf__
-        [self dismissSettingsSidebar];
-    };
-    
-    [overlay addSubview:panel];
-    overlay.innerPanelView = panel;
-    
-    // Set width to 320 and anchor top, bottom, and right (initially offscreen)
-    NSLayoutConstraint *widthConstraint = [panel.widthAnchor constraintEqualToConstant:320];
-    NSLayoutConstraint *topConstraint = [panel.topAnchor constraintEqualToAnchor:overlay.topAnchor];
-    NSLayoutConstraint *bottomConstraint = [panel.bottomAnchor constraintEqualToAnchor:overlay.bottomAnchor];
-    self.sidebarTrailingConstraint = [panel.trailingAnchor constraintEqualToAnchor:overlay.trailingAnchor constant:320];
-    
-    [NSLayoutConstraint activateConstraints:@[widthConstraint, topConstraint, bottomConstraint, self.sidebarTrailingConstraint]];
-    
-    [overlay layoutSubtreeIfNeeded];
-    
-    // Animate slide-in and background dimming
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext * _Nonnull context) {
-        context.duration = 0.3;
-        context.allowsImplicitAnimation = YES;
-        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        
-        self.sidebarTrailingConstraint.animator.constant = 0;
-        overlay.animator.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.25].CGColor;
-    }];
-}
-
-- (void)presentSettingsSidebar
-{
-    [self presentSidebarWithType:MRSidebarTypeSettings];
+    self.activeSidebarPanel = panel;
+    self.activeSidebarType = type;
+    [self toggleTitleBar:YES];
 }
 
 - (void)dismissSettingsSidebar
 {
-    if (!self.sidebarOverlayView) return;
-    
-    MROverlayView *overlay = self.sidebarOverlayView;
-    self.sidebarOverlayView = nil; // Clear reference to avoid races
+    [self.activeSidebarPanel removeFromSuperview];
+    self.activeSidebarPanel = nil;
     self.activeSidebarType = MRSidebarTypeNone;
-    
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext * _Nonnull context) {
-        context.duration = 0.25;
-        context.allowsImplicitAnimation = YES;
-        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        
-        self.sidebarTrailingConstraint.animator.constant = 320;
-        overlay.animator.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.0].CGColor;
-    } completionHandler:^{
-        [overlay removeFromSuperview];
-    }];
+    self.siderBarWidthConstraint.constant = 0;
 }
 
 - (void)setupPlayerTitleBar
@@ -1280,9 +1188,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     self.playerTitleLabel = label;
 
     [NSLayoutConstraint activateConstraints:@[
-        [bar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [bar.topAnchor constraintEqualToAnchor:self.playerContainer.topAnchor],
+        [bar.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.playerContainer.trailingAnchor],
         [bar.heightAnchor constraintEqualToConstant:28],
         [label.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [label.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:76],
@@ -1292,7 +1200,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 - (void)toggleTitleBar:(BOOL)show
 {
-    if (self.sidebarOverlayView) {
+    if (self.activeSidebarPanel) {
         show = YES;
     }
     
@@ -2101,12 +2009,14 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     const CGSize screenSize = screenVisibleFrame.size;
     CGSize targetSize = videoSize;
     
-    if (videoSize.width > screenSize.width || videoSize.height > screenSize.height) {
-        float wRatio = screenSize.width / videoSize.width;
+    CGFloat availableWidth = MAX(1, screenSize.width - self.siderBarWidthConstraint.constant);
+    if (videoSize.width > availableWidth || videoSize.height > screenSize.height) {
+        float wRatio = availableWidth / videoSize.width;
         float hRatio = screenSize.height / videoSize.height;
         float ratio  = MIN(wRatio, hRatio);
         targetSize = CGSizeMake(floor(videoSize.width * ratio), floor(videoSize.height * ratio));
     }
+    targetSize.width += self.siderBarWidthConstraint.constant;
     [self.view.window setAspectRatio:targetSize];
     
     CGRect targetRect = CGRectMake(screenVisibleFrame.origin.x + (screenSize.width - targetSize.width) / 2.0, screenVisibleFrame.origin.y + (screenSize.height - targetSize.height) / 2.0, targetSize.width, targetSize.height);

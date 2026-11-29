@@ -197,7 +197,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     _vibrantView.state = NSVisualEffectStateActive;
     [self.view addSubview:_vibrantView];
     
-    // 2. Header Bar View (with 32pt top inset for macOS window title bar)
+    // 2. Header Bar View
     _headerView = [[NSView alloc] init];
     _headerView.translatesAutoresizingMaskIntoConstraints = NO;
     _headerView.wantsLayer = YES;
@@ -265,9 +265,9 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
         [_headerView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [_headerView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_headerView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_headerView.heightAnchor constraintEqualToConstant:80],
+        [_headerView.heightAnchor constraintEqualToConstant:48],
         
-        [headerContent.topAnchor constraintEqualToAnchor:_headerView.topAnchor constant:32],
+        [headerContent.topAnchor constraintEqualToAnchor:_headerView.topAnchor],
         [headerContent.leadingAnchor constraintEqualToAnchor:_headerView.leadingAnchor],
         [headerContent.trailingAnchor constraintEqualToAnchor:_headerView.trailingAnchor],
         [headerContent.bottomAnchor constraintEqualToAnchor:_headerView.bottomAnchor],

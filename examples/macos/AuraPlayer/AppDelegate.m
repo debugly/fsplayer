@@ -105,7 +105,7 @@
     // Insert code here to initialize your application
     NSWindowStyleMask mask = NSWindowStyleMaskBorderless | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
     
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600) styleMask:mask backing:NSBackingStoreBuffered defer:YES];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1120, 600) styleMask:mask backing:NSBackingStoreBuffered defer:YES];
     window.releasedWhenClosed = NO;
     
     MRRootViewController *rootVC = [[MRRootViewController alloc] init];
