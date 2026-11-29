@@ -203,6 +203,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     // 4. Empty State Overlay
     self.emptyStateView = [[NSView alloc] init];
     self.emptyStateView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.emptyStateView.hidden = YES;
     [self.view addSubview:self.emptyStateView];
 
     self.emptyTitleLabel = [NSTextField labelWithString:@"尚未导入 JSON 影视源"];
@@ -747,6 +748,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 - (void)setLoading:(BOOL)loading status:(nullable NSString *)status
 {
     if (loading) {
+        self.emptyStateView.hidden = YES;
         [self.loadingSpinner startAnimation:nil];
         if (status.length > 0) self.statusLabel.stringValue = status;
     } else {
