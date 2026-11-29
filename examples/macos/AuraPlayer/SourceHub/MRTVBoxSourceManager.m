@@ -10,8 +10,13 @@
 
 static NSString * const kAuraSavedSubscriptionsKey = @"aura_tvbox_subscriptions_v1";
 static NSString * const kAuraActiveSubscriptionKey = @"aura_tvbox_active_url_v1";
+static NSString * const kAuraActiveSubscriptionsKey = @"aura_tvbox_active_urls_v1";
 static NSString * const kAuraActiveSiteKey = @"aura_tvbox_active_site_key_v1";
 static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmarks_v1";
+
+@interface MRSharePageResolveDelegate : NSObject <NSURLSessionDataDelegate>
+- (instancetype)initWithRawURL:(NSString *)rawURL pageURL:(NSURL *)pageURL completion:(void (^)(NSString *resolvedURL))completion;
+@end
 
 @interface MRTVBoxSourceManager ()
 @property (nonatomic, strong, nullable) MRTVBoxConfig *currentConfig;
@@ -179,6 +184,53 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
     return [[NSUserDefaults standardUserDefaults] stringForKey:kAuraActiveSubscriptionKey];
 }
 
+- (NSArray<NSString *> *)activeSubscriptionURLs
+{
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:kAuraActiveSubscriptionsKey];
+    if ([arr isKindOfClass:[NSArray class]] && arr.count > 0) {
+        NSMutableArray<NSString *> *clean = [NSMutableArray array];
+        for (id item in arr) {
+            if ([item isKindOfClass:[NSString class]] && [(NSString *)item length] > 0) {
+                [clean addObject:item];
+            }
+        }
+        if (clean.count > 0) {
+            return clean;
+        }
+    }
+    NSString *single = self.activeSubscriptionURL;
+    return single.length > 0 ? @[single] : @[];
+}
+
+- (void)setActiveSubscriptionURLs:(NSArray<NSString *> *)urls
+{
+    NSMutableArray<NSString *> *deduped = [NSMutableArray array];
+    for (NSString *u in urls) {
+        NSString *trimmed = [u stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trimmed.length > 0 && ![deduped containsObject:trimmed]) {
+            [deduped addObject:trimmed];
+        }
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:deduped forKey:kAuraActiveSubscriptionsKey];
+    if (deduped.lastObject.length > 0) {
+        [[NSUserDefaults standardUserDefaults] setObject:deduped.lastObject forKey:kAuraActiveSubscriptionKey];
+    } else {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:kAuraActiveSubscriptionKey];
+    }
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (void)appendActiveSubscriptionURL:(NSString *)url
+{
+    NSString *trimmed = [url stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return;
+    NSMutableArray<NSString *> *urls = [self.activeSubscriptionURLs mutableCopy];
+    if (![urls containsObject:trimmed]) {
+        [urls addObject:trimmed];
+    }
+    [self setActiveSubscriptionURLs:urls];
+}
+
 - (void)saveSubscriptionWithName:(NSString *)name url:(NSString *)url
 {
     NSString *trimmedURL = [url stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -344,17 +396,80 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
     return [NSJSONSerialization JSONObjectWithData:cleanedData options:NSJSONReadingAllowFragments error:error];
 }
 
-#pragma mark - Config Loading
+#pragma mark - Config Loading & Aggregation
 
-- (void)loadConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion
++ (MRTVBoxConfig *)mergeConfig:(MRTVBoxConfig *)incoming intoConfig:(nullable MRTVBoxConfig *)existing
 {
-    NSUInteger token = ++self.configLoadToken;
+    if (!existing) {
+        return incoming;
+    }
+
+    MRTVBoxConfig *merged = [[MRTVBoxConfig alloc] init];
+    merged.sourceURL = incoming.sourceURL ?: existing.sourceURL;
+    merged.title = existing.title.length > 0 ? existing.title : incoming.title;
+
+    // 1. Merge repos (dedupe by url)
+    NSMutableArray<MRTVBoxRepoItem *> *repos = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenRepoURLs = [NSMutableSet set];
+    for (MRTVBoxRepoItem *r in existing.repos) {
+        if (r.url.length > 0 && ![seenRepoURLs containsObject:r.url]) {
+            [seenRepoURLs addObject:r.url];
+            [repos addObject:r];
+        }
+    }
+    for (MRTVBoxRepoItem *r in incoming.repos) {
+        if (r.url.length > 0 && ![seenRepoURLs containsObject:r.url]) {
+            [seenRepoURLs addObject:r.url];
+            [repos addObject:r];
+        }
+    }
+    merged.repos = repos;
+
+    // 2. Merge sites (dedupe by api + name)
+    NSMutableArray<MRTVBoxSite *> *sites = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenSiteIds = [NSMutableSet set];
+    for (MRTVBoxSite *s in existing.sites) {
+        NSString *sig = [NSString stringWithFormat:@"%@|%@", s.api ?: @"", s.name ?: @""];
+        if (![seenSiteIds containsObject:sig]) {
+            [seenSiteIds addObject:sig];
+            [sites addObject:s];
+        }
+    }
+    for (MRTVBoxSite *s in incoming.sites) {
+        NSString *sig = [NSString stringWithFormat:@"%@|%@", s.api ?: @"", s.name ?: @""];
+        if (![seenSiteIds containsObject:sig]) {
+            [seenSiteIds addObject:sig];
+            [sites addObject:s];
+        }
+    }
+    merged.sites = sites;
+
+    // 3. Merge lives (dedupe by url)
+    NSMutableArray<MRTVBoxLiveSource *> *lives = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenLiveURLs = [NSMutableSet set];
+    for (MRTVBoxLiveSource *l in existing.lives) {
+        if (l.url.length > 0 && ![seenLiveURLs containsObject:l.url]) {
+            [seenLiveURLs addObject:l.url];
+            [lives addObject:l];
+        }
+    }
+    for (MRTVBoxLiveSource *l in incoming.lives) {
+        if (l.url.length > 0 && ![seenLiveURLs containsObject:l.url]) {
+            [seenLiveURLs addObject:l.url];
+            [lives addObject:l];
+        }
+    }
+    merged.lives = lives;
+
+    return merged;
+}
+
+- (void)fetchSingleConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion
+{
     NSString *trimmed = [urlString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
-        if (completion) {
-            NSError *err = [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"请输入有效的 JSON 源地址"}];
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, err); });
-        }
+        NSError *err = [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"请输入有效的 JSON 源地址"}];
+        if (completion) completion(nil, err);
         return;
     }
 
@@ -368,7 +483,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         config.title = u.host.length > 0 ? u.host : @"直连采集源";
 
         MRTVBoxSite *directSite = [[MRTVBoxSite alloc] init];
-        directSite.key = config.title;
+        directSite.key = trimmed;
         directSite.name = config.title;
         directSite.type = 1;
         directSite.api = trimmed;
@@ -377,33 +492,20 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         config.repos = @[];
         config.lives = @[];
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.configLoadToken != token) {
-                if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
-                return;
-            }
-            self.currentConfig = config;
-            self.currentSite = directSite;
-            [self saveSubscriptionWithName:config.title url:trimmed];
-            if (completion) completion(config, nil);
-        });
+        if (completion) completion(config, nil);
         return;
     }
 
     void (^handleData)(NSData *, NSError *) = ^(NSData *data, NSError *netErr) {
         if (netErr || data.length == 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(nil, netErr ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"无法获取源内容"}]);
-            });
+            if (completion) completion(nil, netErr ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"无法获取源内容"}]);
             return;
         }
 
         NSError *parseErr = nil;
         id json = [MRTVBoxSourceManager parseLenientJSONData:data error:&parseErr];
         if (![json isKindOfClass:[NSDictionary class]]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(nil, parseErr ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-4 userInfo:@{NSLocalizedDescriptionKey: @"JSON 格式无效"}]);
-            });
+            if (completion) completion(nil, parseErr ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-4 userInfo:@{NSLocalizedDescriptionKey: @"JSON 格式无效"}]);
             return;
         }
 
@@ -452,7 +554,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
             }
         } else if ([dict[@"class"] isKindOfClass:[NSArray class]] || [dict[@"list"] isKindOfClass:[NSArray class]]) {
             MRTVBoxSite *directSite = [[MRTVBoxSite alloc] init];
-            directSite.key = @"direct_cms";
+            directSite.key = trimmed;
             directSite.name = config.title.length > 0 ? config.title : @"直连采集源";
             directSite.type = 1;
             directSite.api = trimmed;
@@ -479,37 +581,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         }
         config.lives = lives;
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.configLoadToken != token) {
-                if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
-                return;
-            }
-            self.currentConfig = config;
-            [self saveSubscriptionWithName:config.title url:trimmed];
-
-            NSString *lastSiteKey = [[NSUserDefaults standardUserDefaults] stringForKey:kAuraActiveSiteKey];
-            MRTVBoxSite *chosen = nil;
-            for (MRTVBoxSite *s in config.sites) {
-                if (lastSiteKey.length > 0 && [s.key isEqualToString:lastSiteKey]) {
-                    chosen = s;
-                    break;
-                }
-            }
-            if (!chosen) {
-                for (MRTVBoxSite *s in config.sites) {
-                    if (s.isJSONSupported) {
-                        chosen = s;
-                        break;
-                    }
-                }
-            }
-            if (!chosen && config.sites.count > 0) {
-                chosen = config.sites.firstObject;
-            }
-            self.currentSite = chosen;
-
-            if (completion) completion(config, nil);
-        });
+        if (completion) completion(config, nil);
     };
 
     if (isLocalFile) {
@@ -526,7 +598,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         }
         if (!reqURL) {
             NSError *err = [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"URL 格式不正确"}];
-            dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, err); });
+            if (completion) completion(nil, err);
             return;
         }
         NSURLSessionDataTask *task = [self.session dataTaskWithURL:reqURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -534,6 +606,131 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         }];
         [task resume];
     }
+}
+
+- (MRTVBoxSite *)pickDefaultSiteFromConfig:(MRTVBoxConfig *)config preferIncoming:(nullable MRTVBoxConfig *)incoming existingSite:(nullable MRTVBoxSite *)existingSite
+{
+    if (incoming) {
+        // When appending, prefer the first JSON-supported site from the newly added source so the user sees it right away.
+        for (MRTVBoxSite *s in incoming.sites) {
+            if (s.isJSONSupported) {
+                return s;
+            }
+        }
+        if (existingSite && [config.sites containsObject:existingSite]) {
+            return existingSite;
+        }
+    }
+
+    NSString *lastSiteKey = [[NSUserDefaults standardUserDefaults] stringForKey:kAuraActiveSiteKey];
+    for (MRTVBoxSite *s in config.sites) {
+        if (lastSiteKey.length > 0 && [s.key isEqualToString:lastSiteKey]) {
+            return s;
+        }
+    }
+    for (MRTVBoxSite *s in config.sites) {
+        if (s.isJSONSupported) {
+            return s;
+        }
+    }
+    return config.sites.firstObject;
+}
+
+- (void)loadConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion
+{
+    [self loadConfigFromURLString:urlString append:NO completion:completion];
+}
+
+- (void)loadConfigFromURLString:(NSString *)urlString append:(BOOL)append completion:(MRTVBoxConfigCompletion)completion
+{
+    NSUInteger token = ++self.configLoadToken;
+    NSString *trimmed = [urlString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    [self fetchSingleConfigFromURLString:trimmed completion:^(MRTVBoxConfig * _Nullable incoming, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.configLoadToken != token) {
+                if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+                return;
+            }
+            if (error || !incoming) {
+                if (completion) completion(nil, error);
+                return;
+            }
+
+            [self saveSubscriptionWithName:incoming.title url:trimmed];
+
+            MRTVBoxConfig *finalConfig = incoming;
+            if (append && self.currentConfig != nil) {
+                finalConfig = [MRTVBoxSourceManager mergeConfig:incoming intoConfig:self.currentConfig];
+                [self appendActiveSubscriptionURL:trimmed];
+                self.currentSite = [self pickDefaultSiteFromConfig:finalConfig preferIncoming:incoming existingSite:self.currentSite];
+            } else {
+                [self setActiveSubscriptionURLs:@[trimmed]];
+                self.currentSite = [self pickDefaultSiteFromConfig:finalConfig preferIncoming:nil existingSite:nil];
+            }
+            self.currentConfig = finalConfig;
+
+            if (completion) completion(finalConfig, nil);
+        });
+    }];
+}
+
+- (void)loadConfigsFromURLStrings:(NSArray<NSString *> *)urlStrings completion:(MRTVBoxConfigCompletion)completion
+{
+    NSUInteger token = ++self.configLoadToken;
+    NSMutableArray<NSString *> *cleanURLs = [NSMutableArray array];
+    for (NSString *u in urlStrings) {
+        NSString *t = [u stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length > 0 && ![cleanURLs containsObject:t]) {
+            [cleanURLs addObject:t];
+        }
+    }
+    if (cleanURLs.count == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(nil, [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"暂无已配置的 JSON 源"}]);
+        });
+        return;
+    }
+
+    NSMutableArray *results = [NSMutableArray arrayWithCapacity:cleanURLs.count];
+    for (NSUInteger i = 0; i < cleanURLs.count; i++) {
+        [results addObject:[NSNull null]];
+    }
+    __block NSError *lastError = nil;
+    dispatch_group_t group = dispatch_group_create();
+
+    for (NSUInteger i = 0; i < cleanURLs.count; i++) {
+        dispatch_group_enter(group);
+        [self fetchSingleConfigFromURLString:cleanURLs[i] completion:^(MRTVBoxConfig * _Nullable cfg, NSError * _Nullable err) {
+            @synchronized (results) {
+                if (cfg) {
+                    results[i] = cfg;
+                } else if (err) {
+                    lastError = err;
+                }
+            }
+            dispatch_group_leave(group);
+        }];
+    }
+
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        if (self.configLoadToken != token) {
+            if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+            return;
+        }
+        MRTVBoxConfig *merged = nil;
+        for (id item in results) {
+            if ([item isKindOfClass:[MRTVBoxConfig class]]) {
+                merged = [MRTVBoxSourceManager mergeConfig:(MRTVBoxConfig *)item intoConfig:merged];
+            }
+        }
+        if (!merged) {
+            if (completion) completion(nil, lastError ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"无法加载已保存的影视源"}]);
+            return;
+        }
+        self.currentConfig = merged;
+        self.currentSite = [self pickDefaultSiteFromConfig:merged preferIncoming:nil existingSite:nil];
+        if (completion) completion(merged, nil);
+    });
 }
 
 #pragma mark - CMS API Requests
@@ -822,7 +1019,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
 + (BOOL)isDirectMediaStreamURL:(NSString *)urlString
 {
     NSString *lower = urlString.lowercaseString;
-    for (NSString *ext in @[@".m3u8", @".mp4", @".flv", @".mkv", @".ts", @".mov", @"rtmp://", @"rtsp://"]) {
+    for (NSString *ext in @[@".m3u8", @".mp4", @".flv", @".mkv", @".ts", @".mov", @"rtmp://", @"rtsp://", @"rtp://", @"udp://", @"mms://", @"/rtp/", @"/udp/"]) {
         if ([lower containsString:ext]) {
             return YES;
         }
@@ -843,37 +1040,136 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         return;
     }
 
-    [[self.session dataTaskWithURL:pageURL completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSString *extracted = nil;
-        if (!error && data.length > 0) {
-            NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            if (html.length > 0) {
-                html = [html stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];
-                // Match var main = "...m3u8..." or any quoted "...m3u8..." URL in the share page
-                NSArray<NSString *> *patterns = @[
-                    @"var\\s+main\\s*=\\s*[\"']([^\"']+\\.m3u8[^\"']*)[\"']",
-                    @"[\"']((?:https?://|/)[^\"'\\s]+\\.m3u8[^\"'\\s]*)[\"']"
-                ];
-                for (NSString *pat in patterns) {
-                    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pat options:NSRegularExpressionCaseInsensitive error:nil];
-                    NSTextCheckingResult *match = [re firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
-                    if (match && match.numberOfRanges > 1) {
-                        NSString *candidate = [html substringWithRange:[match rangeAtIndex:1]];
-                        if ([candidate hasPrefix:@"http://"] || [candidate hasPrefix:@"https://"]) {
-                            extracted = candidate;
-                        } else if ([candidate hasPrefix:@"/"]) {
-                            NSURL *resolved = [NSURL URLWithString:candidate relativeToURL:pageURL];
-                            extracted = resolved.absoluteString;
-                        }
-                        if (extracted.length > 0) break;
-                    }
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 8.0;
+    cfg.timeoutIntervalForResource = 10.0;
+    cfg.HTTPAdditionalHeaders = self.session.configuration.HTTPAdditionalHeaders;
+
+    MRSharePageResolveDelegate *delegate = [[MRSharePageResolveDelegate alloc] initWithRawURL:rawURL pageURL:pageURL completion:completion];
+    NSURLSession *probeSession = [NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:nil];
+    NSURLSessionDataTask *task = [probeSession dataTaskWithURL:pageURL];
+    [task resume];
+}
+
+@end
+
+static const NSUInteger kMRMaxSharePageBytes = 512 * 1024;
+
+@interface MRSharePageResolveDelegate ()
+@property (nonatomic, copy) NSString *rawURL;
+@property (nonatomic, strong) NSURL *pageURL;
+@property (nonatomic, strong) NSMutableData *buffer;
+@property (nonatomic, assign) BOOL finished;
+@property (nonatomic, copy, nullable) void (^completion)(NSString *resolvedURL);
+@end
+
+@implementation MRSharePageResolveDelegate
+
+- (instancetype)initWithRawURL:(NSString *)rawURL pageURL:(NSURL *)pageURL completion:(void (^)(NSString *resolvedURL))completion
+{
+    self = [super init];
+    if (self) {
+        _rawURL = [rawURL copy];
+        _pageURL = pageURL;
+        _buffer = [NSMutableData data];
+        _completion = [completion copy];
+    }
+    return self;
+}
+
++ (BOOL)isHTMLOrTextResponse:(NSURLResponse *)response
+{
+    NSString *mime = response.MIMEType.lowercaseString;
+    if (mime.length == 0 && [response isKindOfClass:[NSHTTPURLResponse class]]) {
+        NSString *ct = [[(NSHTTPURLResponse *)response allHeaderFields][@"Content-Type"] lowercaseString];
+        if (ct.length > 0) {
+            mime = [[ct componentsSeparatedByString:@";"].firstObject stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        }
+    }
+    // Only scrape HTML/text responses; cancel immediately for video/*, audio/*, application/octet-stream, etc.
+    if ([mime isEqualToString:@"text/html"] ||
+        [mime isEqualToString:@"application/xhtml+xml"] ||
+        [mime isEqualToString:@"text/plain"]) {
+        return YES;
+    }
+    return NO;
+}
+
+- (nullable NSString *)extractM3U8FromBuffer
+{
+    if (self.buffer.length == 0) return nil;
+    NSString *html = [[NSString alloc] initWithData:self.buffer encoding:NSUTF8StringEncoding];
+    if (html.length == 0) return nil;
+
+    html = [html stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];
+    NSArray<NSString *> *patterns = @[
+        @"var\\s+main\\s*=\\s*[\"']([^\"']+\\.m3u8[^\"']*)[\"']",
+        @"[\"']((?:https?://|/)[^\"'\\s]+\\.m3u8[^\"'\\s]*)[\"']"
+    ];
+    for (NSString *pat in patterns) {
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pat options:NSRegularExpressionCaseInsensitive error:nil];
+        NSTextCheckingResult *match = [re firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+        if (match && match.numberOfRanges > 1) {
+            NSString *candidate = [html substringWithRange:[match rangeAtIndex:1]];
+            if ([candidate hasPrefix:@"http://"] || [candidate hasPrefix:@"https://"]) {
+                return candidate;
+            } else if ([candidate hasPrefix:@"/"]) {
+                NSURL *resolved = [NSURL URLWithString:candidate relativeToURL:self.pageURL];
+                if (resolved.absoluteString.length > 0) {
+                    return resolved.absoluteString;
                 }
             }
         }
+    }
+    return nil;
+}
+
+- (void)finishWithURL:(NSString *)url session:(NSURLSession *)session
+{
+    if (self.finished) return;
+    self.finished = YES;
+    void (^cb)(NSString *) = self.completion;
+    self.completion = nil;
+    [session invalidateAndCancel];
+    if (cb) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (completion) completion(extracted.length > 0 ? extracted : rawURL);
+            cb(url.length > 0 ? url : self.rawURL);
         });
-    }] resume];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler
+{
+    if (![MRSharePageResolveDelegate isHTMLOrTextResponse:response]) {
+        completionHandler(NSURLSessionResponseCancel);
+        [self finishWithURL:self.rawURL session:session];
+        return;
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+    didReceiveData:(NSData *)data
+{
+    if (self.finished) return;
+    [self.buffer appendData:data];
+    if (self.buffer.length >= kMRMaxSharePageBytes) {
+        NSString *extracted = [self extractM3U8FromBuffer];
+        [self finishWithURL:(extracted ?: self.rawURL) session:session];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+didCompleteWithError:(nullable NSError *)error
+{
+    if (self.finished) return;
+    NSString *extracted = (!error && self.buffer.length > 0) ? [self extractM3U8FromBuffer] : nil;
+    [self finishWithURL:(extracted ?: self.rawURL) session:session];
 }
 
 @end

@@ -25,6 +25,7 @@ typedef void (^MRTVBoxImageCompletion)(NSImage * _Nullable image);
 @property (nonatomic, strong, readonly, nullable) MRTVBoxSite *currentSite;
 @property (nonatomic, copy, readonly) NSArray<NSDictionary<NSString *, NSString *> *> *savedSubscriptions;
 @property (nonatomic, copy, readonly, nullable) NSString *activeSubscriptionURL;
+@property (nonatomic, copy, readonly) NSArray<NSString *> *activeSubscriptionURLs;
 
 /// Preprocess TVBox JSON (strip UTF-8 BOM and // or /* */ comments outside string literals).
 + (nullable id)parseLenientJSONData:(NSData *)data error:(NSError * _Nullable * _Nullable)error;
@@ -38,6 +39,12 @@ typedef void (^MRTVBoxImageCompletion)(NSImage * _Nullable image);
 
 /// Load single-repo or multi-repo TVBox JSON (or direct MacCMS API URL) from HTTP(S) or local file path.
 - (void)loadConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion;
+
+/// Load config and optionally append/merge its sites, lives, and repos into the current active config.
+- (void)loadConfigFromURLString:(NSString *)urlString append:(BOOL)append completion:(MRTVBoxConfigCompletion)completion;
+
+/// Load and aggregate multiple persisted config URLs in order (used on startup restore).
+- (void)loadConfigsFromURLStrings:(NSArray<NSString *> *)urlStrings completion:(MRTVBoxConfigCompletion)completion;
 
 /// Select active site
 - (void)selectSite:(MRTVBoxSite *)site;
