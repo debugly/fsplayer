@@ -50,9 +50,39 @@
 
 @end
 
+@interface MRSourceHubPosterImageView : NSImageView
+@property (nonatomic) BOOL fillsPoster;
+@end
+
+@implementation MRSourceHubPosterImageView
+
+- (BOOL)wantsUpdateLayer
+{
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    NSSize size = self.image.size;
+    NSRect bounds = self.bounds;
+    if (!self.fillsPoster || size.width <= 0 || size.height <= 0 || NSIsEmptyRect(bounds)) {
+        [super drawRect:dirtyRect];
+        return;
+    }
+
+    CGFloat scale = MAX(NSWidth(bounds) / size.width, NSHeight(bounds) / size.height);
+    CGFloat width = NSWidth(bounds) / scale;
+    CGFloat height = NSHeight(bounds) / scale;
+    NSRect crop = NSMakeRect((size.width - width) / 2, (size.height - height) / 2, width, height);
+    [self.image drawInRect:bounds fromRect:crop operation:NSCompositingOperationSourceOver
+                  fraction:1 respectFlipped:YES hints:nil];
+}
+
+@end
+
 @interface MRSourceHubPosterItem ()
 @property (nonatomic, strong) MRSourceHubPosterCardView *cardView;
-@property (nonatomic, strong) NSImageView *posterImageView;
+@property (nonatomic, strong) MRSourceHubPosterImageView *posterImageView;
 @property (nonatomic, strong) NSView *remarkBadge;
 @property (nonatomic, strong) NSTextField *remarkLabel;
 @property (nonatomic, strong) NSTextField *titleLabel;
@@ -94,9 +124,9 @@
     };
 
     // Poster image container
-    self.posterImageView = [[NSImageView alloc] init];
+    self.posterImageView = [[MRSourceHubPosterImageView alloc] init];
     self.posterImageView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.posterImageView.imageScaling = NSImageScaleAxesIndependently;
+    self.posterImageView.imageScaling = NSImageScaleNone;
     self.posterImageView.wantsLayer = YES;
     self.posterImageView.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:1.0].CGColor;
     [self.view addSubview:self.posterImageView];
@@ -185,11 +215,11 @@
     }
 
     self.currentPicURL = item.vodPic;
+    self.posterImageView.fillsPoster = NO;
     if (@available(macOS 11.0, *)) {
         NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:28 weight:NSFontWeightLight];
         NSImage *placeholder = [[NSImage imageWithSystemSymbolName:@"film" accessibilityDescription:nil] imageWithSymbolConfiguration:cfg];
         self.posterImageView.image = placeholder;
-        self.posterImageView.imageScaling = NSImageScaleNone;
     } else {
         self.posterImageView.image = nil;
     }
@@ -201,7 +231,7 @@
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf || ![strongSelf.currentPicURL isEqualToString:picURL]) return;
             if (image) {
-                strongSelf.posterImageView.imageScaling = NSImageScaleAxesIndependently;
+                strongSelf.posterImageView.fillsPoster = YES;
                 strongSelf.posterImageView.image = image;
             }
         }];

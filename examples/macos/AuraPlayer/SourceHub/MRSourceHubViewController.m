@@ -51,6 +51,9 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 @property (nonatomic, assign) NSInteger currentPage;
 @property (nonatomic, assign) NSInteger totalPages;
 @property (nonatomic, copy) NSArray<MRTVBoxRepoItem *> *currentMultiRepos;
+@property (nonatomic, assign) NSUInteger requestToken;
+@property (nonatomic, assign) BOOL loadingConfig;
+@property (nonatomic, assign) BOOL loadingHome;
 
 @end
 
@@ -318,6 +321,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         [self.categoryScrollView.bottomAnchor constraintEqualToAnchor:catBar.bottomAnchor],
         [self.categoryScrollView.leadingAnchor constraintEqualToAnchor:catBar.leadingAnchor],
         [self.categoryScrollView.trailingAnchor constraintEqualToAnchor:catBar.trailingAnchor],
+        [self.categoryStackView.leadingAnchor constraintEqualToAnchor:self.categoryScrollView.contentView.leadingAnchor],
+        [self.categoryStackView.topAnchor constraintEqualToAnchor:self.categoryScrollView.contentView.topAnchor],
         [self.categoryStackView.heightAnchor constraintEqualToAnchor:catBar.heightAnchor],
 
         // Poster wall
@@ -383,11 +388,19 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)loadConfigFromURL:(NSString *)urlString isSubRepo:(BOOL)isSubRepo
 {
+    NSUInteger token = ++self.requestToken;
+    self.loadingConfig = YES;
+    self.loadingHome = NO;
+    self.sitePopUp.enabled = NO;
+    self.searchField.enabled = NO;
     [self setLoading:YES status:[NSString stringWithFormat:@"正在加载源：%@", urlString]];
     __weak typeof(self) weakSelf = self;
     [[MRTVBoxSourceManager sharedManager] loadConfigFromURLString:urlString completion:^(MRTVBoxConfig * _Nullable config, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || strongSelf.requestToken != token) return;
+        strongSelf.loadingConfig = NO;
+        strongSelf.sitePopUp.enabled = YES;
+        strongSelf.searchField.enabled = YES;
         [strongSelf setLoading:NO status:nil];
 
         if (error || !config) {
@@ -426,9 +439,15 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
         // Populate site dropdown
         [strongSelf.sitePopUp removeAllItems];
+        MRTVBoxSite *activeSite = [MRTVBoxSourceManager sharedManager].currentSite;
         for (MRTVBoxSite *s in config.sites) {
             NSString *label = s.isJSONSupported ? s.name : [NSString stringWithFormat:@"%@ (非JSON)", s.name];
-            [strongSelf.sitePopUp addItemWithTitle:label];
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""];
+            item.representedObject = s;
+            [strongSelf.sitePopUp.menu addItem:item];
+            if (s == activeSite) {
+                [strongSelf.sitePopUp selectItem:item];
+            }
         }
         if (config.sites.count == 0) {
             [strongSelf.sitePopUp addItemWithTitle:@"无可用站点"];
@@ -436,12 +455,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
         strongSelf.liveButton.enabled = (config.lives.count > 0);
 
-        MRTVBoxSite *activeSite = [MRTVBoxSourceManager sharedManager].currentSite;
         if (activeSite) {
-            NSUInteger idx = [config.sites indexOfObject:activeSite];
-            if (idx != NSNotFound) {
-                [strongSelf.sitePopUp selectItemAtIndex:idx];
-            }
             [strongSelf loadHomeForSite:activeSite];
         } else {
             strongSelf.statusLabel.stringValue = @"配置已加载，但未找到可解析站点";
@@ -452,17 +466,27 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)loadHomeForSite:(MRTVBoxSite *)site
 {
+    NSUInteger token = ++self.requestToken;
+    self.loadingHome = YES;
+    self.searchField.enabled = NO;
     self.selectedCategoryId = nil;
     self.activeSearchKeyword = nil;
     self.searchField.stringValue = @"";
     self.currentPage = 1;
     self.totalPages = 1;
+    self.categories = @[];
+    self.vodItems = @[];
+    [self rebuildCategoryButtons];
+    [self.collectionView reloadData];
+    [self updatePaginationUI];
 
     [self setLoading:YES status:[NSString stringWithFormat:@"正在加载「%@」首页…", site.name]];
     __weak typeof(self) weakSelf = self;
     [[MRTVBoxSourceManager sharedManager] fetchHomeForSite:site completion:^(NSArray<MRTVBoxCategory *> *categories, NSArray<MRTVBoxVodItem *> *vods, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || strongSelf.requestToken != token) return;
+        strongSelf.loadingHome = NO;
+        strongSelf.searchField.enabled = YES;
         [strongSelf setLoading:NO status:nil];
 
         strongSelf.categories = categories;
@@ -479,27 +503,36 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         } else {
             strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"当前站点：%@ · 共 %lu 部影片", site.name, (unsigned long)vods.count];
             strongSelf.emptyStateView.hidden = (vods.count > 0);
+            if (vods.count == 0) {
+                strongSelf.emptyTitleLabel.stringValue = site.name;
+                strongSelf.emptySubLabel.stringValue = @"该分类暂无影片，可尝试点击上方其他频道";
+            }
         }
     }];
 }
 
 - (void)loadCurrentPage
 {
-    MRTVBoxSite *site = [MRTVBoxSourceManager sharedManager].currentSite;
-    if (!site) return;
+    MRTVBoxSite *site = self.sitePopUp.selectedItem.representedObject;
+    if (!site || self.loadingConfig) return;
+
+    NSUInteger token = ++self.requestToken;
+    NSString *categoryID = self.selectedCategoryId;
+    self.vodItems = @[];
+    [self.collectionView reloadData];
 
     __weak typeof(self) weakSelf = self;
     if (self.activeSearchKeyword.length > 0) {
-        [self setLoading:YES status:[NSString stringWithFormat:@"正在搜索「%@」…", self.activeSearchKeyword]];
+        [self setLoading:YES status:[NSString stringWithFormat:@"正在「%@」搜索「%@」…", site.name, self.activeSearchKeyword]];
         [[MRTVBoxSourceManager sharedManager] searchKeyword:self.activeSearchKeyword site:site page:self.currentPage completion:^(NSArray<MRTVBoxVodItem *> *vods, NSInteger pageCount, NSError * _Nullable error) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || strongSelf.requestToken != token) return;
             [strongSelf setLoading:NO status:nil];
             strongSelf.vodItems = vods;
             strongSelf.totalPages = pageCount;
             [strongSelf.collectionView reloadData];
             [strongSelf updatePaginationUI];
-            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"搜索「%@」：找到 %lu 条结果", strongSelf.activeSearchKeyword, (unsigned long)vods.count];
+            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"%@ · 搜索「%@」：找到 %lu 条结果", site.name, strongSelf.activeSearchKeyword, (unsigned long)vods.count];
             strongSelf.emptyStateView.hidden = (vods.count > 0);
             if (vods.count == 0) {
                 strongSelf.emptyTitleLabel.stringValue = @"未找到相关影片";
@@ -507,17 +540,31 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
             }
         }];
     } else {
-        [self setLoading:YES status:[NSString stringWithFormat:@"正在加载第 %ld 页…", (long)self.currentPage]];
-        [[MRTVBoxSourceManager sharedManager] fetchCategory:self.selectedCategoryId site:site page:self.currentPage completion:^(NSArray<MRTVBoxVodItem *> *vods, NSInteger pageCount, NSError * _Nullable error) {
+        [self setLoading:YES status:[NSString stringWithFormat:@"正在加载「%@」第 %ld 页…", site.name, (long)self.currentPage]];
+        [[MRTVBoxSourceManager sharedManager] fetchCategory:categoryID site:site page:self.currentPage completion:^(NSArray<MRTVBoxVodItem *> *vods, NSInteger pageCount, NSError * _Nullable error) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || strongSelf.requestToken != token) return;
             [strongSelf setLoading:NO status:nil];
             strongSelf.vodItems = vods;
             strongSelf.totalPages = pageCount;
             [strongSelf.collectionView reloadData];
             [strongSelf updatePaginationUI];
-            strongSelf.statusLabel.stringValue = [NSString stringWithFormat:@"当前站点：%@ · 本页 %lu 部", site.name, (unsigned long)vods.count];
+            strongSelf.statusLabel.stringValue = error
+                ? [NSString stringWithFormat:@"%@ · 频道加载失败", site.name]
+                : [NSString stringWithFormat:@"当前站点：%@ · 本页 %lu 部", site.name, (unsigned long)vods.count];
             strongSelf.emptyStateView.hidden = (vods.count > 0);
+            if (vods.count == 0) {
+                strongSelf.emptyTitleLabel.stringValue = site.name;
+                NSMutableArray<NSString *> *children = [NSMutableArray array];
+                for (MRTVBoxCategory *category in strongSelf.categories) {
+                    if ([category.typePid isEqualToString:categoryID]) {
+                        [children addObject:category.typeName];
+                    }
+                }
+                strongSelf.emptySubLabel.stringValue = error.localizedDescription ?: (children.count > 0
+                    ? [NSString stringWithFormat:@"当前频道暂无影片，可选择子频道：%@", [children componentsJoinedByString:@"、"]]
+                    : @"当前频道暂无影片");
+            }
         }];
     }
 }
@@ -573,9 +620,13 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onCategoryClicked:(NSButton *)sender
 {
+    if (self.loadingConfig || self.loadingHome || ![self.categoryButtons containsObject:sender]) return;
+
     self.activeSearchKeyword = nil;
     self.searchField.stringValue = @"";
     self.currentPage = 1;
+    self.totalPages = 1;
+    [self updatePaginationUI];
     if (sender.tag == 0) {
         self.selectedCategoryId = nil;
     } else if ((sender.tag - 1) < (NSInteger)self.categories.count) {
@@ -597,10 +648,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onSiteChanged:(NSPopUpButton *)sender
 {
-    MRTVBoxConfig *cfg = [MRTVBoxSourceManager sharedManager].currentConfig;
-    NSInteger idx = sender.indexOfSelectedItem;
-    if (cfg && idx >= 0 && idx < (NSInteger)cfg.sites.count) {
-        MRTVBoxSite *site = cfg.sites[idx];
+    MRTVBoxSite *site = sender.selectedItem.representedObject;
+    if (site && !self.loadingConfig) {
         [[MRTVBoxSourceManager sharedManager] selectSite:site];
         [self loadHomeForSite:site];
     }
@@ -608,6 +657,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onSearchSubmitted:(NSSearchField *)sender
 {
+    if (self.loadingConfig || self.loadingHome) return;
+
     NSString *kw = [sender.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     self.activeSearchKeyword = kw.length > 0 ? kw : nil;
     self.currentPage = 1;
@@ -731,7 +782,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onPrevPage:(id)sender
 {
-    if (self.currentPage > 1) {
+    if (!self.loadingConfig && self.currentPage > 1) {
         self.currentPage--;
         [self loadCurrentPage];
     }
@@ -739,7 +790,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)onNextPage:(id)sender
 {
-    if (self.currentPage < self.totalPages) {
+    if (!self.loadingConfig && self.currentPage < self.totalPages) {
         self.currentPage++;
         [self loadCurrentPage];
     }
@@ -785,8 +836,8 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
 - (void)openDetailForVodItem:(MRTVBoxVodItem *)vod
 {
-    MRTVBoxSite *site = [MRTVBoxSourceManager sharedManager].currentSite;
-    if (!site) return;
+    MRTVBoxSite *site = self.sitePopUp.selectedItem.representedObject;
+    if (!site || self.loadingConfig) return;
 
     MRSourceHubDetailViewController *detailVC = [[MRSourceHubDetailViewController alloc] initWithVodItem:vod site:site];
     __weak typeof(self) weakSelf = self;

@@ -16,6 +16,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
 @interface MRTVBoxSourceManager ()
 @property (nonatomic, strong, nullable) MRTVBoxConfig *currentConfig;
 @property (nonatomic, strong, nullable) MRTVBoxSite *currentSite;
+@property (nonatomic, assign) NSUInteger configLoadToken;
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSCache<NSString *, NSImage *> *imageCache;
 @end
@@ -347,6 +348,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
 
 - (void)loadConfigFromURLString:(NSString *)urlString completion:(MRTVBoxConfigCompletion)completion
 {
+    NSUInteger token = ++self.configLoadToken;
     NSString *trimmed = [urlString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
         if (completion) {
@@ -376,6 +378,10 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         config.lives = @[];
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.configLoadToken != token) {
+                if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+                return;
+            }
             self.currentConfig = config;
             self.currentSite = directSite;
             [self saveSubscriptionWithName:config.title url:trimmed];
@@ -474,6 +480,10 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         config.lives = lives;
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.configLoadToken != token) {
+                if (completion) completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+                return;
+            }
             self.currentConfig = config;
             [self saveSubscriptionWithName:config.title url:trimmed];
 
@@ -537,12 +547,33 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         comps = [NSURLComponents componentsWithString:encoded];
     }
     if (!comps) return nil;
-    NSMutableArray<NSURLQueryItem *> *items = comps.queryItems ? [comps.queryItems mutableCopy] : [NSMutableArray array];
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];
+    for (NSURLQueryItem *item in comps.queryItems) {
+        if (!params[item.name]) [items addObject:item];
+    }
     for (NSString *k in params) {
         [items addObject:[NSURLQueryItem queryItemWithName:k value:params[k]]];
     }
     comps.queryItems = items;
     return comps.URL;
+}
+
+- (void)appendCategoriesFromJSON:(NSDictionary *)json toArray:(NSMutableArray<MRTVBoxCategory *> *)categories
+{
+    if ([json[@"class"] isKindOfClass:[NSArray class]]) {
+        for (id c in json[@"class"]) {
+            if (![c isKindOfClass:[NSDictionary class]]) continue;
+            MRTVBoxCategory *cat = [[MRTVBoxCategory alloc] init];
+            id tid = c[@"type_id"];
+            id pid = c[@"type_pid"];
+            cat.typeId = [tid isKindOfClass:[NSNumber class]] ? [(NSNumber *)tid stringValue] : ([tid isKindOfClass:[NSString class]] ? tid : @"");
+            cat.typePid = [pid isKindOfClass:[NSNumber class]] ? [(NSNumber *)pid stringValue] : ([pid isKindOfClass:[NSString class]] ? pid : @"0");
+            cat.typeName = [c[@"type_name"] isKindOfClass:[NSString class]] ? c[@"type_name"] : @"";
+            if (cat.typeId.length > 0 && cat.typeName.length > 0) {
+                [categories addObject:cat];
+            }
+        }
+    }
 }
 
 - (void)fetchHomeForSite:(MRTVBoxSite *)site completion:(MRTVBoxHomeCompletion)completion
@@ -564,18 +595,7 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
         if (!listError && listData.length > 0) {
             id json = [MRTVBoxSourceManager parseLenientJSONData:listData error:nil];
             if ([json isKindOfClass:[NSDictionary class]]) {
-                if ([json[@"class"] isKindOfClass:[NSArray class]]) {
-                    for (id c in json[@"class"]) {
-                        if (![c isKindOfClass:[NSDictionary class]]) continue;
-                        MRTVBoxCategory *cat = [[MRTVBoxCategory alloc] init];
-                        id tid = c[@"type_id"];
-                        cat.typeId = [tid isKindOfClass:[NSNumber class]] ? [(NSNumber *)tid stringValue] : ([tid isKindOfClass:[NSString class]] ? tid : @"");
-                        cat.typeName = [c[@"type_name"] isKindOfClass:[NSString class]] ? c[@"type_name"] : @"";
-                        if (cat.typeId.length > 0 && cat.typeName.length > 0) {
-                            [categories addObject:cat];
-                        }
-                    }
-                }
+                [self appendCategoriesFromJSON:json toArray:categories];
                 if ([json[@"list"] isKindOfClass:[NSArray class]]) {
                     for (id v in json[@"list"]) {
                         if ([v isKindOfClass:[NSDictionary class]]) {
@@ -591,17 +611,8 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
             if (!detailError && detailData.length > 0) {
                 id json = [MRTVBoxSourceManager parseLenientJSONData:detailData error:nil];
                 if ([json isKindOfClass:[NSDictionary class]]) {
-                    if (categories.count == 0 && [json[@"class"] isKindOfClass:[NSArray class]]) {
-                        for (id c in json[@"class"]) {
-                            if (![c isKindOfClass:[NSDictionary class]]) continue;
-                            MRTVBoxCategory *cat = [[MRTVBoxCategory alloc] init];
-                            id tid = c[@"type_id"];
-                            cat.typeId = [tid isKindOfClass:[NSNumber class]] ? [(NSNumber *)tid stringValue] : ([tid isKindOfClass:[NSString class]] ? tid : @"");
-                            cat.typeName = [c[@"type_name"] isKindOfClass:[NSString class]] ? c[@"type_name"] : @"";
-                            if (cat.typeId.length > 0 && cat.typeName.length > 0) {
-                                [categories addObject:cat];
-                            }
-                        }
+                    if (categories.count == 0) {
+                        [self appendCategoriesFromJSON:json toArray:categories];
                     }
                     if ([json[@"list"] isKindOfClass:[NSArray class]]) {
                         for (id v in json[@"list"]) {
@@ -615,6 +626,29 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
 
             if (vods.count == 0 && fallbackVods.count > 0) {
                 vods = fallbackVods;
+            }
+
+            // Show leaf categories first because parent categories may have no direct items.
+            if (categories.count > 1) {
+                NSMutableSet<NSString *> *parentIdsWithChildren = [NSMutableSet set];
+                for (MRTVBoxCategory *c in categories) {
+                    if (c.typePid.length > 0 && ![c.typePid isEqualToString:@"0"]) {
+                        [parentIdsWithChildren addObject:c.typePid];
+                    }
+                }
+                if (parentIdsWithChildren.count > 0 && categories.count > parentIdsWithChildren.count) {
+                    NSMutableArray<MRTVBoxCategory *> *leafFirst = [NSMutableArray array];
+                    NSMutableArray<MRTVBoxCategory *> *parents = [NSMutableArray array];
+                    for (MRTVBoxCategory *c in categories) {
+                        if ([parentIdsWithChildren containsObject:c.typeId]) {
+                            [parents addObject:c];
+                        } else {
+                            [leafFirst addObject:c];
+                        }
+                    }
+                    [leafFirst addObjectsFromArray:parents];
+                    [categories setArray:leafFirst];
+                }
             }
 
             NSError *finalErr = (categories.count == 0 && vods.count == 0)
@@ -647,31 +681,34 @@ static NSString * const kAuraLocalFileBookmarksKey = @"aura_tvbox_local_bookmark
     }
 
     NSURL *url = [self buildAPIURLForSite:site params:params];
+    if (!url) {
+        NSError *error = [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"站点 API 地址无效"}];
+        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(@[], 1, error); });
+        return;
+    }
     [[self.session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error || data.length == 0) {
+        NSError *parseErr = error;
+        id json = (!error && data.length > 0) ? [MRTVBoxSourceManager parseLenientJSONData:data error:&parseErr] : nil;
+        NSArray *list = [json isKindOfClass:[NSDictionary class]] && [json[@"list"] isKindOfClass:[NSArray class]] ? json[@"list"] : nil;
+        if (!list) {
+            NSError *responseError = parseErr ?: [NSError errorWithDomain:@"MRTVBoxSourceManager" code:-11 userInfo:@{NSLocalizedDescriptionKey: @"站点未返回有效的频道数据"}];
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(@[], 1, error);
+                if (completion) completion(@[], 1, responseError);
             });
             return;
         }
-        NSError *parseErr = nil;
-        id json = [MRTVBoxSourceManager parseLenientJSONData:data error:&parseErr];
         NSMutableArray<MRTVBoxVodItem *> *items = [NSMutableArray array];
         NSInteger pageCount = 1;
-        if ([json isKindOfClass:[NSDictionary class]]) {
-            if ([json[@"pagecount"] respondsToSelector:@selector(integerValue)]) {
-                pageCount = MAX(1, [json[@"pagecount"] integerValue]);
-            }
-            if ([json[@"list"] isKindOfClass:[NSArray class]]) {
-                for (id v in json[@"list"]) {
-                    if ([v isKindOfClass:[NSDictionary class]]) {
-                        [items addObject:[MRTVBoxVodItem itemFromDictionary:v siteKey:site.key]];
-                    }
-                }
+        if ([json[@"pagecount"] respondsToSelector:@selector(integerValue)]) {
+            pageCount = MAX(1, [json[@"pagecount"] integerValue]);
+        }
+        for (id v in list) {
+            if ([v isKindOfClass:[NSDictionary class]]) {
+                [items addObject:[MRTVBoxVodItem itemFromDictionary:v siteKey:site.key]];
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (completion) completion(items, pageCount, items.count > 0 ? nil : parseErr);
+            if (completion) completion(items, pageCount, nil);
         });
     }] resume];
 }

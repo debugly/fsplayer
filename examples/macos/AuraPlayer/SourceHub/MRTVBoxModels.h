@@ -32,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface MRTVBoxCategory : NSObject
 @property (nonatomic, copy) NSString *typeId;
+@property (nonatomic, copy, nullable) NSString *typePid;
 @property (nonatomic, copy) NSString *typeName;
 @end
 
