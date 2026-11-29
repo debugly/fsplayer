@@ -38,7 +38,7 @@
             </subviews>
             <constraints>
                 <constraint firstItem="bWb-Ai-RJ1" firstAttribute="top" secondItem="lpW-6Y-TED" secondAttribute="top" id="4kZ-y3-1F8"/>
-                <constraint firstItem="bWb-Ai-RJ1" firstAttribute="leading" secondItem="Vxa-JI-KKV" secondAttribute="trailing" id="5Kd-dV-PZF"/>
+                <constraint firstAttribute="trailing" secondItem="Vxa-JI-KKV" secondAttribute="trailing" id="5Kd-dV-PZF"/>
                 <constraint firstAttribute="trailing" secondItem="bFq-6V-0jf" secondAttribute="trailing" id="7Sn-8g-0aW"/>
                 <constraint firstAttribute="trailing" secondItem="bWb-Ai-RJ1" secondAttribute="trailing" id="GLs-zL-S4G"/>
                 <constraint firstAttribute="bottom" secondItem="bFq-6V-0jf" secondAttribute="bottom" id="IbN-cK-7HX"/>

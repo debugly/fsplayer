@@ -469,7 +469,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     [NSLayoutConstraint activateConstraints:@[
         [self.playerCtrlPanel.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
-        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.playerContainer.trailingAnchor],
+        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
         [self.playerCtrlPanel.bottomAnchor constraintEqualToAnchor:self.playerContainer.bottomAnchor],
         [self.playerCtrlPanel.heightAnchor constraintEqualToConstant:70]
     ]];
@@ -1190,7 +1190,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [NSLayoutConstraint activateConstraints:@[
         [bar.topAnchor constraintEqualToAnchor:self.playerContainer.topAnchor],
         [bar.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:self.playerContainer.trailingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
         [bar.heightAnchor constraintEqualToConstant:28],
         [label.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [label.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:76],
@@ -2009,14 +2009,12 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     const CGSize screenSize = screenVisibleFrame.size;
     CGSize targetSize = videoSize;
     
-    CGFloat availableWidth = MAX(1, screenSize.width - self.siderBarWidthConstraint.constant);
-    if (videoSize.width > availableWidth || videoSize.height > screenSize.height) {
-        float wRatio = availableWidth / videoSize.width;
+    if (videoSize.width > screenSize.width || videoSize.height > screenSize.height) {
+        float wRatio = screenSize.width / videoSize.width;
         float hRatio = screenSize.height / videoSize.height;
         float ratio  = MIN(wRatio, hRatio);
         targetSize = CGSizeMake(floor(videoSize.width * ratio), floor(videoSize.height * ratio));
     }
-    targetSize.width += self.siderBarWidthConstraint.constant;
     [self.view.window setAspectRatio:targetSize];
     
     CGRect targetRect = CGRectMake(screenVisibleFrame.origin.x + (screenSize.width - targetSize.width) / 2.0, screenVisibleFrame.origin.y + (screenSize.height - targetSize.height) / 2.0, targetSize.width, targetSize.height);

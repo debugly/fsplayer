@@ -15,6 +15,16 @@
 
 static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHubPosterItem";
 
+@interface MRLiveButtonContent : NSStackView
+@end
+
+@implementation MRLiveButtonContent
+- (NSView *)hitTest:(NSPoint)point
+{
+    return nil;
+}
+@end
+
 @interface MRSourceHubViewController () <NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate>
 
 // Top bar
@@ -115,6 +125,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [topBar addSubview:brandLabel];
 
     self.repoPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.repoPopUp.focusRingType = NSFocusRingTypeNone;
     self.repoPopUp.translatesAutoresizingMaskIntoConstraints = NO;
     self.repoPopUp.controlSize = NSControlSizeSmall;
     self.repoPopUp.target = self;
@@ -123,30 +134,77 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [topBar addSubview:self.repoPopUp];
 
     self.sitePopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.sitePopUp.focusRingType = NSFocusRingTypeNone;
     self.sitePopUp.translatesAutoresizingMaskIntoConstraints = NO;
-    self.sitePopUp.controlSize = NSControlSizeSmall;
+    self.sitePopUp.bordered = NO;
+    self.sitePopUp.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    self.sitePopUp.wantsLayer = YES;
+    self.sitePopUp.layer.cornerRadius = 7;
+    self.sitePopUp.layer.backgroundColor = [NSColor colorWithRed:0.15 green:0.19 blue:0.25 alpha:1].CGColor;
+    self.sitePopUp.layer.borderWidth = 1;
+    self.sitePopUp.layer.borderColor = [NSColor colorWithRed:0.43 green:0.65 blue:0.90 alpha:0.35].CGColor;
+    self.sitePopUp.accessibilityLabel = @"资源站点";
     self.sitePopUp.target = self;
     self.sitePopUp.action = @selector(onSiteChanged:);
     [self.sitePopUp addItemWithTitle:@"未配置站点"];
     [topBar addSubview:self.sitePopUp];
 
     self.searchField = [[NSSearchField alloc] init];
+    self.searchField.focusRingType = NSFocusRingTypeNone;
     self.searchField.translatesAutoresizingMaskIntoConstraints = NO;
     self.searchField.placeholderString = @"搜索影片名…";
     self.searchField.controlSize = NSControlSizeSmall;
+    NSLayoutConstraint *searchWidth = [self.searchField.widthAnchor constraintEqualToConstant:190];
+    searchWidth.priority = NSLayoutPriorityDefaultHigh;
+    searchWidth.active = YES;
     self.searchField.delegate = self;
     self.searchField.target = self;
     self.searchField.action = @selector(onSearchSubmitted:);
     [topBar addSubview:self.searchField];
 
     self.liveButton = [NSButton buttonWithTitle:@"直播" target:self action:@selector(onLiveClicked:)];
+    self.liveButton.focusRingType = NSFocusRingTypeNone;
     self.liveButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.liveButton.bezelStyle = NSBezelStyleRounded;
-    self.liveButton.controlSize = NSControlSizeSmall;
+    self.liveButton.bordered = NO;
+    self.liveButton.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    self.liveButton.wantsLayer = YES;
+    self.liveButton.layer.cornerRadius = 13;
+    NSColor *liveTint = [NSColor colorWithRed:1 green:0.55 blue:0.55 alpha:1];
+    self.liveButton.contentTintColor = liveTint;
+    self.liveButton.layer.backgroundColor = [liveTint colorWithAlphaComponent:0.13].CGColor;
+    self.liveButton.layer.borderWidth = 1;
+    self.liveButton.layer.borderColor = [liveTint colorWithAlphaComponent:0.35].CGColor;
+    if (@available(macOS 11.0, *)) {
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:@"antenna.radiowaves.left.and.right" accessibilityDescription:nil];
+        if (symbol) {
+            NSTextField *label = [NSTextField labelWithString:self.liveButton.title];
+            label.font = self.liveButton.font;
+            label.textColor = liveTint;
+            NSImageView *icon = [NSImageView imageViewWithImage:symbol];
+            icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+            icon.contentTintColor = liveTint;
+            MRLiveButtonContent *content = [MRLiveButtonContent stackViewWithViews:@[icon, label]];
+            content.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+            content.alignment = NSLayoutAttributeCenterY;
+            content.spacing = 4;
+            content.translatesAutoresizingMaskIntoConstraints = NO;
+            self.liveButton.accessibilityLabel = label.stringValue;
+            self.liveButton.title = @"";
+            [self.liveButton addSubview:content];
+            [NSLayoutConstraint activateConstraints:@[
+                [icon.widthAnchor constraintEqualToConstant:14],
+                [icon.heightAnchor constraintEqualToConstant:14],
+                [content.centerXAnchor constraintEqualToAnchor:self.liveButton.centerXAnchor],
+                [content.centerYAnchor constraintEqualToAnchor:self.liveButton.centerYAnchor],
+            ]];
+        }
+    }
+    self.liveButton.alphaValue = 0.45;
     self.liveButton.enabled = NO;
     [topBar addSubview:self.liveButton];
 
     self.configButton = [NSButton buttonWithTitle:@"配置源" target:self action:@selector(onConfigSourceClicked:)];
+    self.configButton.focusRingType = NSFocusRingTypeNone;
     self.configButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.configButton.bordered = NO;
     self.configButton.wantsLayer = YES;
@@ -224,6 +282,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [self.emptyStateView addSubview:self.emptySubLabel];
 
     NSButton *emptyCTA = [NSButton buttonWithTitle:@"导入 / 配置 JSON 源" target:self action:@selector(onConfigSourceClicked:)];
+    emptyCTA.focusRingType = NSFocusRingTypeNone;
     emptyCTA.translatesAutoresizingMaskIntoConstraints = NO;
     emptyCTA.bordered = NO;
     emptyCTA.wantsLayer = YES;
@@ -255,6 +314,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [bottomBar addSubview:self.statusLabel];
 
     self.prevPageBtn = [NSButton buttonWithTitle:@"上一页" target:self action:@selector(onPrevPage:)];
+    self.prevPageBtn.focusRingType = NSFocusRingTypeNone;
     self.prevPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.prevPageBtn.bezelStyle = NSBezelStyleRounded;
     self.prevPageBtn.controlSize = NSControlSizeSmall;
@@ -269,6 +329,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [bottomBar addSubview:self.pageLabel];
 
     self.nextPageBtn = [NSButton buttonWithTitle:@"下一页" target:self action:@selector(onNextPage:)];
+    self.nextPageBtn.focusRingType = NSFocusRingTypeNone;
     self.nextPageBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.nextPageBtn.bezelStyle = NSBezelStyleRounded;
     self.nextPageBtn.controlSize = NSControlSizeSmall;
@@ -292,6 +353,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
         [self.sitePopUp.leadingAnchor constraintEqualToAnchor:brandLabel.trailingAnchor constant:14],
         [self.sitePopUp.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.sitePopUp.heightAnchor constraintEqualToConstant:28],
         [self.sitePopUp.widthAnchor constraintGreaterThanOrEqualToConstant:150],
         [self.sitePopUp.widthAnchor constraintLessThanOrEqualToConstant:220],
 
@@ -306,10 +368,14 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
 
         [self.liveButton.trailingAnchor constraintEqualToAnchor:self.configButton.leadingAnchor constant:-10],
         [self.liveButton.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [self.liveButton.widthAnchor constraintEqualToConstant:68],
+        [self.liveButton.heightAnchor constraintEqualToConstant:26],
 
         [self.searchField.trailingAnchor constraintEqualToAnchor:self.liveButton.leadingAnchor constant:-10],
         [self.searchField.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
-        [self.searchField.widthAnchor constraintEqualToConstant:190],
+        [self.searchField.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.repoPopUp.trailingAnchor constant:8],
+        [self.searchField.widthAnchor constraintLessThanOrEqualToConstant:190],
+        [self.searchField.widthAnchor constraintGreaterThanOrEqualToConstant:120],
 
         // Category bar
         [catBar.topAnchor constraintEqualToAnchor:topBar.bottomAnchor],
@@ -454,6 +520,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
         }
 
         strongSelf.liveButton.enabled = (config.lives.count > 0);
+        strongSelf.liveButton.alphaValue = strongSelf.liveButton.enabled ? 1 : 0.45;
 
         if (activeSite) {
             [strongSelf loadHomeForSite:activeSite];
@@ -587,6 +654,7 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSString *title = tabs[i][@"name"];
         NSButton *btn = [NSButton buttonWithTitle:title target:self action:@selector(onCategoryClicked:)];
+        btn.focusRingType = NSFocusRingTypeNone;
         btn.tag = (NSInteger)i;
         btn.bordered = NO;
         btn.wantsLayer = YES;
@@ -737,16 +805,19 @@ static NSUserInterfaceItemIdentifier const kPosterItemIdentifier = @"MRSourceHub
     [alert addButtonWithTitle:@"确定并加载"];
     [alert addButtonWithTitle:@"选择本地 JSON…"];
     [alert addButtonWithTitle:@"取消"];
+    for (NSButton *button in alert.buttons) button.focusRingType = NSFocusRingTypeNone;
 
     NSView *accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 68)];
 
     NSTextField *urlField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 38, 420, 26)];
+    urlField.focusRingType = NSFocusRingTypeNone;
     urlField.placeholderString = @"https://example.com/tvbox.json";
     urlField.stringValue = [MRTVBoxSourceManager sharedManager].activeSubscriptionURL ?: @"";
     [accessory addSubview:urlField];
 
     NSArray<NSDictionary<NSString *, NSString *> *> *saved = [MRTVBoxSourceManager sharedManager].savedSubscriptions;
     NSPopUpButton *historyPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 4, 420, 24) pullsDown:NO];
+    historyPopUp.focusRingType = NSFocusRingTypeNone;
     [historyPopUp addItemWithTitle:@"历史订阅源快速填入…"];
     for (NSDictionary *entry in saved) {
         NSString *label = [NSString stringWithFormat:@"%@  (%@)", entry[@"name"], entry[@"url"]];

@@ -73,6 +73,7 @@
 
     // Top bar with Back / Close button
     NSButton *closeBtn = [NSButton buttonWithTitle:@"返回" target:self action:@selector(onCloseClicked:)];
+    closeBtn.focusRingType = NSFocusRingTypeNone;
     closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
     closeBtn.bezelStyle = NSBezelStyleRounded;
     closeBtn.controlSize = NSControlSizeRegular;
@@ -130,6 +131,7 @@
     [self.view addSubview:self.synopsisLabel];
 
     self.playFirstBtn = [NSButton buttonWithTitle:@"▶  立即播放" target:self action:@selector(onPlayFirstClicked:)];
+    self.playFirstBtn.focusRingType = NSFocusRingTypeNone;
     self.playFirstBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.playFirstBtn.bordered = NO;
     self.playFirstBtn.wantsLayer = YES;
@@ -157,6 +159,7 @@
                                                              trackingMode:NSSegmentSwitchTrackingSelectOne
                                                                    target:self
                                                                    action:@selector(onSourceChanged:)];
+    self.sourceSegmented.focusRingType = NSFocusRingTypeNone;
     self.sourceSegmented.translatesAutoresizingMaskIntoConstraints = NO;
     self.sourceSegmented.controlSize = NSControlSizeSmall;
     [self.view addSubview:self.sourceSegmented];
@@ -331,6 +334,7 @@
         NSRect frame = NSMakeRect(col * (btnW + spacing), row * (btnH + spacing), btnW, btnH);
 
         NSButton *btn = [NSButton buttonWithTitle:ep.title target:self action:@selector(onEpisodeClicked:)];
+        btn.focusRingType = NSFocusRingTypeNone;
         btn.frame = frame;
         btn.tag = (NSInteger)i;
         btn.bordered = NO;
