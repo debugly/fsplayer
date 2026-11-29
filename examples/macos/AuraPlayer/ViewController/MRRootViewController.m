@@ -343,6 +343,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     OBSERVER_NOTIFICATION(self, _playExplorerMovies:,kPlayExplorerMovieNotificationName_G, nil);
     OBSERVER_NOTIFICATION(self, _playNetMovies:,kPlayNetMovieNotificationName_G, nil);
     OBSERVER_NOTIFICATION(self, _appWillTerminate:, NSApplicationWillTerminateNotification, nil);
+    OBSERVER_NOTIFICATION(self, _playerWindowWillClose:, NSWindowWillCloseNotification, nil);
     [self prepareRightMenu];
     __weakSelf__
     [self.playerSlider onDraggedIndicator:^(double progress, MRProgressIndicator * _Nonnull indicator, BOOL isEndDrag) {
@@ -372,6 +373,18 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 - (void)_appWillTerminate:(NSNotification *)notifi
 {
     [self savePlaylist];
+}
+
+- (void)_playerWindowWillClose:(NSNotification *)notifi
+{
+    if (notifi.object == self.view.window) {
+        if (self.player && self.player.isPictureInPictureActive) {
+            [self.player stopPictureInPicture];
+        }
+        [self dismissSettingsSidebar];
+        [self onStop];
+        [self savePlaylist];
+    }
 }
 
 - (void)viewDidAppear {
@@ -2821,11 +2834,15 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     if (self.player) {
         NSLog(@"destroy play");
+        if (self.player.isPictureInPictureActive) {
+            [self.player stopPictureInPicture];
+        }
         [[NSNotificationCenter defaultCenter] removeObserver:self name:nil object:self.player];
         [self.renderingView removeFromSuperview];
         [self.player pause];
         [self.player shutdown];
         self.player = nil;
+        [self updatePictureInPictureButtonUI];
         return YES;
     }
     return NO;
