@@ -811,6 +811,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     NSArray *movies = info[@"obj"];
     
     if ([movies count] > 0) {
+        [self.view.window makeKeyAndOrderFront:nil];
         // 追加到列表，开始播放（不主动清空已有播放列表）
         [self appendToPlayList:movies append:YES];
     }
@@ -827,6 +828,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     
     if ([videos count] > 0) {
+        [self.view.window makeKeyAndOrderFront:nil];
         // Check if any URL is an M3U playlist
         BOOL hasM3U = NO;
         for (NSString *link in videos) {
@@ -1083,6 +1085,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.sourceHubVC.onPlayBatch = ^(NSArray<NSString *> *urls, NSDictionary<NSString *, NSDictionary *> *metadata, NSInteger startIndex) {
             __strongSelf__
             if (urls.count == 0) return;
+            if (self.player && self.player.isPictureInPictureActive) {
+                [self.player stopPictureInPicture];
+            }
             [self.playList removeAllObjects];
             [self.playlistBookmarks removeAllObjects];
             [self.playlistMeta removeAllObjects];
@@ -1100,6 +1105,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.sourceHubVC.onOpenLive = ^(NSString *liveURL) {
             __strongSelf__
             if (liveURL.length == 0) return;
+            if (self.player && self.player.isPictureInPictureActive) {
+                [self.player stopPictureInPicture];
+            }
             [self.view.window makeKeyAndOrderFront:nil];
             NSDictionary *dic = @{@"links": @[liveURL]};
             POST_NOTIFICATION(kPlayNetMovieNotificationName_G, self, dic);
@@ -1121,8 +1129,22 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.sourceHubWindow = win;
     }
 
-    [self.sourceHubWindow makeKeyAndOrderFront:sender];
-    [NSApp activateIgnoringOtherApps:YES];
+    BOOL isCurrentlyPlaying = (self.player != nil && [self.player isPlaying]);
+
+    if (isCurrentlyPlaying) {
+        if ([self isPictureInPictureSupported] && !self.player.isPictureInPictureActive) {
+            [self.player startPictureInPicture];
+            [self updatePictureInPictureButtonUI];
+        }
+        [self.sourceHubWindow makeKeyAndOrderFront:sender];
+        [NSApp activateIgnoringOtherApps:YES];
+    } else {
+        [self.sourceHubWindow makeKeyAndOrderFront:sender];
+        [NSApp activateIgnoringOtherApps:YES];
+        if (self.view.window.isVisible) {
+            [self.view.window orderOut:nil];
+        }
+    }
 }
 
 - (void)presentSidebarWithType:(MRSidebarType)type
@@ -2755,6 +2777,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 {
     NSLog(@"[PiP] state changed active:%d", self.player.isPictureInPictureActive);
     [self updatePictureInPictureButtonUI];
+    if (!self.player.isPictureInPictureActive && self.player) {
+        [self.view.window makeKeyAndOrderFront:nil];
+    }
 }
 
 - (void)updatePictureInPictureButtonUI

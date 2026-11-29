@@ -17,6 +17,7 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import "MRCocoaBindingUserDefault.h"
 #import "MRInputURLViewController.h"
+#import "MRTVBoxSourceManager.h"
 
 @interface AppDelegate ()
 
@@ -101,8 +102,10 @@
     NSWindowStyleMask mask = NSWindowStyleMaskBorderless | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
     
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600) styleMask:mask backing:NSBackingStoreBuffered defer:YES];
+    window.releasedWhenClosed = NO;
     
-    window.contentViewController = [[MRRootViewController alloc] init];
+    MRRootViewController *rootVC = [[MRRootViewController alloc] init];
+    window.contentViewController = rootVC;
     if (window.contentViewController.title) {
         window.title = window.contentViewController.title;
     }
@@ -111,12 +114,18 @@
     self.windowCtrl = [[WindowController alloc] init];
     self.windowCtrl.window = window;
     [window center];
-    [self.windowCtrl showWindow:nil];
     
+    BOOL hasConfiguredSourceHub = ([MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0);
     if ([self.waitHandleArr count] > 0) {
+        [self.windowCtrl showWindow:nil];
         [self application:NSApp openURLs:self.waitHandleArr];
         self.waitHandleArr = nil;
     } else {
+        if (hasConfiguredSourceHub) {
+            [rootVC openSourceHubWindow:nil];
+        } else {
+            [self.windowCtrl showWindow:nil];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             NSArray *args = [[NSProcessInfo processInfo] arguments];
             NSLog(@"AppDelegate process args: %@", args);
@@ -135,6 +144,7 @@
                 }
                 if (urls.count > 0) {
                     NSLog(@"AppDelegate playOpenedURL: %@", urls);
+                    [self.windowCtrl showWindow:nil];
                     [self playOpenedURL:urls];
                 }
             }
@@ -144,6 +154,13 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag
 {
+    if (!flag && [MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0) {
+        NSViewController *vc = self.windowCtrl.window.contentViewController;
+        if ([vc isKindOfClass:[MRRootViewController class]]) {
+            [(MRRootViewController *)vc openSourceHubWindow:sender];
+            return YES;
+        }
+    }
     if ([self.windowCtrl.window isMiniaturized]) {
         [self.windowCtrl.window deminiaturize:sender];
     } else {
