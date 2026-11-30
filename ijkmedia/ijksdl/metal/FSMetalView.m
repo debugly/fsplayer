@@ -39,7 +39,6 @@ typedef CGRect NSRect;
 @property(nonatomic) SDL_TextureOverlay *overlay; // owned
 @property(nonatomic) int pixelW;
 @property(nonatomic) int pixelH;
-@property(nonatomic) long tag;
 @property(nonatomic) int w;
 @property(nonatomic) int h;
 @property(nonatomic) int sarNum;
@@ -122,7 +121,7 @@ typedef CGRect NSRect;
 @property (atomic, assign) BOOL isEnterBackground;
 #endif
 @property (nonatomic, strong) FSDisplayLinkWrapper *displayLinkWrapper;
-@property (atomic, assign) long previousTag;
+@property (nonatomic, weak) FSMetalRenderFrame *lastDrawnFrame;
 // YES when the current display supports EDR/HDR and HDR content is rendered natively
 // (no tone-mapping to SDR). Updated automatically when the display changes.
 // HDR direct display is unavailable on tvOS
@@ -852,8 +851,6 @@ static MTLClearColor FSMetalClearColorForDisplayMode(MTLClearColor color, FSHDRD
     FSMetalRenderFrame *frame = [[FSMetalRenderFrame alloc] initWithSource:source];
     //call form (ff_vout thread)
 
-    frame.tag = self.previousTag + 1;
-
     // HEIC tile-grid 模式允许 videoPicture 为 nil，只要 tilePieces 非空
     if (source.tilePieces.count > 0) {
         [self.renderSnapshotLock lock];
@@ -939,15 +936,13 @@ end:
 #endif
     [self.renderSnapshotLock lock];
     FSMetalRenderFrame *currentAttach = self.currentFrame;
-
-    if (!currentAttach || currentAttach.tag == self.previousTag) {
+    if (!currentAttach || currentAttach == self.lastDrawnFrame) {
         [self.renderSnapshotLock unlock];
         return;
     }
 
-    [self.renderSnapshotLock unlock];
-
     self.drawingFrame = currentAttach;
+    [self.renderSnapshotLock unlock];
 
     // Layer/view changes must happen on the main thread, outside renderSnapshotLock.
     [self updateBackgroundTransparencyForFrame:currentAttach force:NO];
@@ -1129,7 +1124,7 @@ end:
     [CATransaction commit];
     // 暂停时没有新帧触发刷新，也要把保留的当前帧画回播放器。
     [self.renderSnapshotLock lock];
-    self.previousTag = ~self.currentFrame.tag;
+    self.lastDrawnFrame = nil;
     [self.renderSnapshotLock unlock];
     [self displayCurrentFrameWithTimestamp:CACurrentMediaTime()];
     [self samplePictureInPictureStopGeometry:0];
@@ -1720,7 +1715,7 @@ end:
     }];
     // Finalize rendering here & push the command buffer to the GPU.
     [commandBuffer commit];
-    self.previousTag = currentFrame.tag;
+    self.lastDrawnFrame = currentFrame;
 
     [self.renderSnapshotLock unlock];
 }
