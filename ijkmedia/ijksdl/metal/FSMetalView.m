@@ -925,9 +925,9 @@ static MTLClearColor FSMetalClearColorForDisplayMode(MTLClearColor color, FSHDRD
     }
 
 end:
-    [self.renderSnapshotLock lock];
+    // Publish the completed frame through the atomic property while the
+    // display-link thread acquires a drawable or encodes the previous frame.
     self.currentFrame = frame;
-    [self.renderSnapshotLock unlock];
     return frame != nil;
 }
 
