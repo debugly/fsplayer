@@ -122,6 +122,9 @@ typedef CGRect NSRect;
 #endif
 @property (nonatomic, strong) FSDisplayLinkWrapper *displayLinkWrapper;
 @property (nonatomic, weak) FSMetalRenderFrame *lastDrawnFrame;
+#if TARGET_OS_OSX
+@property (atomic, assign) CFTimeInterval nextDisplayTarget;
+#endif
 // YES when the current display supports EDR/HDR and HDR content is rendered natively
 // (no tone-mapping to SDR). Updated automatically when the display changes.
 // HDR direct display is unavailable on tvOS
@@ -312,7 +315,7 @@ typedef CGRect NSRect;
         return;
     }
     __weak typeof(self) weakSelf = self;
-    _displayLinkWrapper = [[FSDisplayLinkWrapper alloc] initWithCallback:^(CFTimeInterval timestamp) {
+    _displayLinkWrapper = [[FSDisplayLinkWrapper alloc] initWithCallback:^(CFTimeInterval timestamp, CFTimeInterval period) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         // 每帧独立的自动释放池：本次回调里生成的 CVMetalTexture/MTLTexture 等自动释放对象
@@ -320,7 +323,7 @@ typedef CGRect NSRect;
         // 否则切换播放源销毁 view 时，线程退出 drain 的纹理会回调进正在被主线程
         // CFRelease 的 textureCache，造成并发释放崩溃（bufferBackingNotInUse @ 0x0）。
         @autoreleasepool {
-            [self displayCurrentFrameWithTimestamp:timestamp];
+            [self displayCurrentFrameWithTimestamp:timestamp period:period];
         }
     }];
 #if TARGET_OS_OSX
@@ -846,11 +849,11 @@ static MTLClearColor FSMetalClearColorForDisplayMode(MTLClearColor color, FSHDRD
     return FSCVPixelBufferCreateFromAVFrame(frame, pool);
 }
 
+//call form (ff_vout thread)
 - (BOOL)displayAttach:(FSOverlayAttach *)source
 {
     FSMetalRenderFrame *frame = [[FSMetalRenderFrame alloc] initWithSource:source];
-    //call form (ff_vout thread)
-
+    
     // HEIC tile-grid 模式允许 videoPicture 为 nil，只要 tilePieces 非空
     if (source.tilePieces.count > 0) {
         [self.renderSnapshotLock lock];
@@ -928,14 +931,29 @@ end:
     return frame != nil;
 }
 
-- (void)displayCurrentFrameWithTimestamp:(const CFTimeInterval)timestamp {
+#if TARGET_OS_OSX
+- (NSTimeInterval)nextPresentationDelay
+{
+    return MAX(0, self.nextDisplayTarget - CACurrentMediaTime());
+}
+#endif
+
+- (void)displayCurrentFrameWithTimestamp:(CFTimeInterval)timestamp period:(CFTimeInterval)period {
 #if !TARGET_OS_TV
     if (self.pictureInPictureActive && !self.pictureInPictureStopping) {
+#if TARGET_OS_OSX
+        self.nextDisplayTarget = 0;
+#endif
         return;
     }
 #endif
     [self.renderSnapshotLock lock];
     FSMetalRenderFrame *currentAttach = self.currentFrame;
+#if TARGET_OS_OSX
+    // This callback has sampled currentFrame. The producer may now select the
+    // picture due on the following refresh, even while this draw is in flight.
+    self.nextDisplayTarget = period > 0 ? timestamp + period : 0;
+#endif
     if (!currentAttach || currentAttach == self.lastDrawnFrame) {
         [self.renderSnapshotLock unlock];
         return;
@@ -1126,7 +1144,7 @@ end:
     [self.renderSnapshotLock lock];
     self.lastDrawnFrame = nil;
     [self.renderSnapshotLock unlock];
-    [self displayCurrentFrameWithTimestamp:CACurrentMediaTime()];
+    [self displayCurrentFrameWithTimestamp:CACurrentMediaTime() period:0];
     [self samplePictureInPictureStopGeometry:0];
 #endif
 }

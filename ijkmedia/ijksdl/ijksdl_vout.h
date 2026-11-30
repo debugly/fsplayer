@@ -100,6 +100,8 @@ struct SDL_Vout {
     SDL_VoutOverlay *(*create_overlay)(int width, int height, int frame_format, SDL_Vout *vout);
     void (*free_l)(SDL_Vout *vout);
     int (*display_overlay)(SDL_Vout *vout, const Frame *frame, SDL_TextureOverlay *sub_overlay);
+    /* Optional display clock. Seconds from now until the next unclaimed presentation slot. */
+    double (*next_presentation_delay)(SDL_Vout *vout);
     Uint32 overlay_format;
     int z_rotate_degrees;
     //convert image
