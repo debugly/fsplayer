@@ -1,6 +1,8 @@
 ## tag 1.1.4
 
-- fix(apple): correct video range and HDR10 rendering #5
+- fix(Apple): correct video range and HDR10 rendering #5
+- fix(Android): add color space configuration so Vulkan can render HDR highlights when decoding with MediaCodec
+- fix(Android) Enable MediaCodec AV1 decoder
 
 ## tag 1.1.3
 
