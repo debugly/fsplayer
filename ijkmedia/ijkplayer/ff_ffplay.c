@@ -6403,6 +6403,12 @@ float ffp_get_audio_extra_delay(FFPlayer *ffp)
 
 void ffp_set_subtitle_extra_delay(FFPlayer *ffp, const float delay, int64_t * need_seek)
 {
+    if (!ffp || !ffp->is) {
+        if (need_seek) {
+            *need_seek = -1;
+        }
+        return;
+    }
     SDL_LockMutex(ffp->is->play_mutex);
     VideoState *is = ffp->is;
     int64_t ms = ffp_get_current_position_l(ffp);
