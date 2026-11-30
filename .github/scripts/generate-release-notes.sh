@@ -315,27 +315,6 @@ changelog_section() {
   printf '## What'"'"'s Changed\n\n%s\n' "$section"
 }
 
-# 按原作者和 Co-authored-by 署名，跳过合并提交、维护者的已知提交邮箱和机器人。
-contributors_section() {
-  local names
-  names=$(git shortlog -se --no-merges --group=author --group=trailer:co-authored-by "$CONTRIBUTOR_RANGE" |
-    awk '{
-      if (!match($0, / <[^<>]+>$/)) next
-      email = tolower(substr($0, RSTART + 2, RLENGTH - 3))
-      name = substr($0, 1, RSTART - 1)
-      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", name)
-      if (email ~ /^(qianlongxu@gmail\.com|qianlongxu@sohu-inc\.com|summerhanada@163\.com|debugly@icloud\.com)$/) next
-      if (email ~ /^([0-9]+\+)?debugly@users\.noreply\.github\.com$/) next
-      if (tolower(name) ~ /\[bot\]$/ || email ~ /\[bot\]@users\.noreply\.github\.com$/) next
-      if (name == "" || tolower(name) == email) name = substr(email, 1, index(email, "@") - 1)
-      if (name != "") print name
-    }' | LC_ALL=C sort -fu)
-  [[ -n "$names" ]] || return 0
-  printf '## Contributors\n\n'
-  printf '%s\n' "$names" | sed -e 's/[][\\`*_<>@&~]/\\&/g' -e 's/^/- /'
-  echo
-}
-
 # 各个函数都直接输出而不是写文件，所以 set -e 能管到失败：任一环节出错
 # （读不到三方库的 tag 或 Maven 坐标）都会停在这里，不会发出半份说明。
 # 组装顺序：changelog、可选的贡献者名单，再接 Apple 和 Android。
@@ -343,7 +322,7 @@ contributors_section() {
   CHANGELOG_EMITTED=
   changelog_section
   [[ -z "$CHANGELOG_EMITTED" ]] || echo
-  contributors_section
+  python3 "$(dirname "${BASH_SOURCE[0]}")/release-contributors.py" "$CONTRIBUTOR_RANGE"
   apple_section
   echo
   android_section
