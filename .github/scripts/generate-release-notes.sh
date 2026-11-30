@@ -20,14 +20,34 @@ if [[ -z "$VERSION" || -z "$TAG" || -z "$BASE_VERSION" ]]; then
   exit 1
 fi
 
-# 只从当前分支可达的 FSPlayer 发布 tag 中选上一版，包含正式版和 beta。
-# 版本排序时正式版排在同版本 beta 后面；排除本次 tag，支持重新生成说明。
-# 用 awk 过滤，空列表也正常退出，让首次发布能进入下面的兜底逻辑。
-PREV_TAG=$(git -c versionsort.suffix=-beta- tag --merged HEAD --sort=-v:refname \
-  | awk -v current="$TAG" '$0 ~ /^[0-9]+\.[0-9]+\.[0-9]+(-beta-[0-9]+)?$/ && $0 != current { if (!found++) print }')
+# workflow 创建 Release 时用 --target 记录发布分支。快进合并后 dev 的 beta
+# 也在 main 的第一父链上，单靠 Git 历史无法判断它是在哪个分支发布的。
+release_branch=${GITHUB_REF_NAME:-$(git symbolic-ref --short HEAD)}
+candidates=$(gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+  jq -r --arg branch "$release_branch" --arg current "$TAG" '
+    [.[][] | select(.draft == false and .tag_name != $current)
+     | select(.tag_name | test("^[0-9]+\\.[0-9]+\\.[0-9]+(-beta-[0-9]+)?$"))
+     | select(.target_commitish == $branch or (.tag_name | contains("-beta-") | not))]
+    | sort_by(.target_commitish == $branch, .published_at) | reverse | .[].tag_name')
+
+# 先找该分支最近发布且已合入 HEAD 的版本。新分支首次发布时，从继承的正式版算起。
+PREV_TAG=
+while IFS= read -r candidate; do
+  [[ -n "$candidate" ]] || continue
+  if git show-ref --verify --quiet "refs/tags/$candidate" &&
+     git merge-base --is-ancestor "refs/tags/$candidate" HEAD; then
+    PREV_TAG=$candidate
+    break
+  fi
+done <<< "$candidates"
 if [[ -z "$PREV_TAG" ]]; then
   echo "::warning::当前分支没有历史发布 tag，Changelog 退回提交对比"
   PREV_TAG=$(git rev-parse --verify HEAD~1 2>/dev/null || git rev-parse HEAD)
+  # 首次发布沿用 Changelog 的回退范围，只有根提交时也能给作者署名。
+  CONTRIBUTOR_RANGE="${PREV_TAG}..HEAD"
+  [[ "$PREV_TAG" != "$(git rev-parse HEAD)" ]] || CONTRIBUTOR_RANGE=HEAD
+else
+  CONTRIBUTOR_RANGE="refs/tags/${PREV_TAG}..HEAD"
 fi
 
 # 读 FFmpeg 实际是什么许可，写进 release 说明。
@@ -295,13 +315,35 @@ changelog_section() {
   printf '## What'"'"'s Changed\n\n%s\n' "$section"
 }
 
-# 两个函数都直接输出而不是写文件，所以 set -e 能管到失败：任一环节出错
+# 按原作者和 Co-authored-by 署名，跳过合并提交、维护者的已知提交邮箱和机器人。
+contributors_section() {
+  local names
+  names=$(git shortlog -se --no-merges --group=author --group=trailer:co-authored-by "$CONTRIBUTOR_RANGE" |
+    awk '{
+      if (!match($0, / <[^<>]+>$/)) next
+      email = tolower(substr($0, RSTART + 2, RLENGTH - 3))
+      name = substr($0, 1, RSTART - 1)
+      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", name)
+      if (email ~ /^(qianlongxu@gmail\.com|qianlongxu@sohu-inc\.com|summerhanada@163\.com|debugly@icloud\.com)$/) next
+      if (email ~ /^([0-9]+\+)?debugly@users\.noreply\.github\.com$/) next
+      if (tolower(name) ~ /\[bot\]$/ || email ~ /\[bot\]@users\.noreply\.github\.com$/) next
+      if (name == "" || tolower(name) == email) name = substr(email, 1, index(email, "@") - 1)
+      if (name != "") print name
+    }' | LC_ALL=C sort -fu)
+  [[ -n "$names" ]] || return 0
+  printf '## Contributors\n\n'
+  printf '%s\n' "$names" | sed -e 's/[][\\`*_<>@&~]/\\&/g' -e 's/^/- /'
+  echo
+}
+
+# 各个函数都直接输出而不是写文件，所以 set -e 能管到失败：任一环节出错
 # （读不到三方库的 tag 或 Maven 坐标）都会停在这里，不会发出半份说明。
-# 组装顺序：changelog 在最前（两个平台共用的改动），Apple 和 Android 各一段。
+# 组装顺序：changelog、可选的贡献者名单，再接 Apple 和 Android。
 {
   CHANGELOG_EMITTED=
   changelog_section
   [[ -z "$CHANGELOG_EMITTED" ]] || echo
+  contributors_section
   apple_section
   echo
   android_section
