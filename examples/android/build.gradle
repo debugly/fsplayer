@@ -17,10 +17,12 @@ allprojects {
     }
 }
 
-// Keep Aura's SDK build artifacts separate from standalone AAR builds.
-project(':fsplayer') {
-    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir('fsplayer'))
-    plugins.withId('com.android.library') {
-        android.externalNativeBuild.cmake.buildStagingDirectory = rootProject.file('build/fsplayer-native')
+// Keep Aura's SDK build artifacts separate from standalone AAR builds when :fsplayer is included locally.
+if (findProject(':fsplayer') != null) {
+    project(':fsplayer') {
+        layout.buildDirectory.set(rootProject.layout.buildDirectory.dir('fsplayer'))
+        plugins.withId('com.android.library') {
+            android.externalNativeBuild.cmake.buildStagingDirectory = rootProject.file('build/fsplayer-native')
+        }
     }
 }
