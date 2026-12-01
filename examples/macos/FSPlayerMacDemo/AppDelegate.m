@@ -12,7 +12,6 @@
 #import <FSPlayer/FSPlayer.h>
 #import "MRGlobalNotification.h"
 #import "MRUtil+SystemPanel.h"
-#import "MRActionKit.h"
 #import "MRTextInfoViewController.h"
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import "MRCocoaBindingUserDefault.h"
@@ -54,25 +53,7 @@
     
     printf("%s\n",aColor);
     
-    MRActionProcessor *processor = [[MRActionProcessor alloc] initWithScheme:@"ijkplayer"];
-    
-    __weakSelf__
-    [processor registerHandler:^(MRActionItem *item) {
-        __strongSelf__
-        NSDictionary *params = [item queryMap];
-        NSString *link = params[@"links"];
-        if (link) {
-            link = [link stringByRemovingPercentEncoding];
-        }
-        NSArray *links = [link componentsSeparatedByString:@"|"];
-        NSMutableDictionary *dic = [NSMutableDictionary new];
-        [dic setObject:links forKey:@"links"];
-        POST_NOTIFICATION(kPlayNetMovieNotificationName_G, self, dic);
-        [NSApp activateIgnoringOtherApps:YES];
-    } forPath:@"/play"];
-    
     [MRCocoaBindingUserDefault initUserDefaults];
-    [MRActionManager registerProcessor:processor];
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification
@@ -274,14 +255,6 @@
         if (!self.windowCtrl) {
             self.waitHandleArr = validURLs;
         } else {
-            if ([validURLs count] == 1) {
-                NSURL *url = [validURLs firstObject];
-                NSError *err = nil;
-                if ([MRActionManager handleActionWithURL:[url absoluteString] error:&err]) {
-                    return;
-                }
-            }
-            
             [self.windowCtrl showWindow:nil];
             [self playOpenedURL:validURLs];
             [NSApp activateIgnoringOtherApps:YES];
