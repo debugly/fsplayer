@@ -32,12 +32,6 @@
 		C9FFF21527C864C100284B46 /* MRProgressSlider.m in Sources */ = {isa = PBXBuildFile; fileRef = C9FFF21327C864C100284B46 /* MRProgressSlider.m */; };
 		DA0100012F69490000EDBE7F /* MRMediaItem.m in Sources */ = {isa = PBXBuildFile; fileRef = DA0100042F69490000EDBE7F /* MRMediaItem.m */; };
 		DA0100022F69490000EDBE7F /* MRM3UParser.m in Sources */ = {isa = PBXBuildFile; fileRef = DA0100062F69490000EDBE7F /* MRM3UParser.m */; };
-		DA0200012F69490000EDBE7F /* MRTVBoxModels.m in Sources */ = {isa = PBXBuildFile; fileRef = DA0200072F69490000EDBE7F /* MRTVBoxModels.m */; };
-		DA0200022F69490000EDBE7F /* MRTVBoxSourceManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DA0200092F69490000EDBE7F /* MRTVBoxSourceManager.m */; };
-		DA0200032F69490000EDBE7F /* MRSourceHubPosterItem.m in Sources */ = {isa = PBXBuildFile; fileRef = DA02000B2F69490000EDBE7F /* MRSourceHubPosterItem.m */; };
-		DA0200042F69490000EDBE7F /* MRSourceHubDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = DA02000D2F69490000EDBE7F /* MRSourceHubDetailViewController.m */; };
-		DA0200052F69490000EDBE7F /* MRSourceHubViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = DA02000F2F69490000EDBE7F /* MRSourceHubViewController.m */; };
-		DA0200132F69490000EDBE7F /* MRSourceHubConfigSheetViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = DA0200122F69490000EDBE7F /* MRSourceHubConfigSheetViewController.m */; };
 		DD0443E627E7749800CB946B /* MRActionProcessor+Private.m in Sources */ = {isa = PBXBuildFile; fileRef = DD0443DE27E7749800CB946B /* MRActionProcessor+Private.m */; };
 		DD0443E727E7749800CB946B /* MRActionProcessor.m in Sources */ = {isa = PBXBuildFile; fileRef = DD0443E027E7749800CB946B /* MRActionProcessor.m */; };
 		DD0443E827E7749800CB946B /* MRActionManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DD0443E227E7749800CB946B /* MRActionManager.m */; };
@@ -157,18 +151,6 @@
 		DA0100042F69490000EDBE7F /* MRMediaItem.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRMediaItem.m; sourceTree = "<group>"; };
 		DA0100052F69490000EDBE7F /* MRM3UParser.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRM3UParser.h; sourceTree = "<group>"; };
 		DA0100062F69490000EDBE7F /* MRM3UParser.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRM3UParser.m; sourceTree = "<group>"; };
-		DA0200062F69490000EDBE7F /* MRTVBoxModels.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRTVBoxModels.h; sourceTree = "<group>"; };
-		DA0200072F69490000EDBE7F /* MRTVBoxModels.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRTVBoxModels.m; sourceTree = "<group>"; };
-		DA0200082F69490000EDBE7F /* MRTVBoxSourceManager.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRTVBoxSourceManager.h; sourceTree = "<group>"; };
-		DA0200092F69490000EDBE7F /* MRTVBoxSourceManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRTVBoxSourceManager.m; sourceTree = "<group>"; };
-		DA02000A2F69490000EDBE7F /* MRSourceHubPosterItem.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRSourceHubPosterItem.h; sourceTree = "<group>"; };
-		DA02000B2F69490000EDBE7F /* MRSourceHubPosterItem.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRSourceHubPosterItem.m; sourceTree = "<group>"; };
-		DA02000C2F69490000EDBE7F /* MRSourceHubDetailViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRSourceHubDetailViewController.h; sourceTree = "<group>"; };
-		DA02000D2F69490000EDBE7F /* MRSourceHubDetailViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRSourceHubDetailViewController.m; sourceTree = "<group>"; };
-		DA02000E2F69490000EDBE7F /* MRSourceHubViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRSourceHubViewController.h; sourceTree = "<group>"; };
-		DA02000F2F69490000EDBE7F /* MRSourceHubViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRSourceHubViewController.m; sourceTree = "<group>"; };
-		DA0200112F69490000EDBE7F /* MRSourceHubConfigSheetViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MRSourceHubConfigSheetViewController.h; sourceTree = "<group>"; };
-		DA0200122F69490000EDBE7F /* MRSourceHubConfigSheetViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MRSourceHubConfigSheetViewController.m; sourceTree = "<group>"; };
 		DD0443DC27E7749800CB946B /* MRActionManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MRActionManager.h; sourceTree = "<group>"; };
 		DD0443DD27E7749800CB946B /* MRActionItem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MRActionItem.h; sourceTree = "<group>"; };
 		DD0443DE27E7749800CB946B /* MRActionProcessor+Private.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = "MRActionProcessor+Private.m"; sourceTree = "<group>"; };
@@ -243,8 +225,8 @@
 		1B92B1D12DC37CDF00B58436 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				1B1684762DC4EF9600A1BA88 /* FSPlayer-iOS.framework */,
 				1B1684782DC4EF9600A1BA88 /* FSPlayer-macOS.framework */,
-				1B1684762DC4EF9600A1BA88 /* FSPlayer.framework */,
 				1B16847A2DC4EF9600A1BA88 /* FSPlayer-tvOS.framework */,
 			);
 			name = Products;
@@ -297,25 +279,6 @@
 				C9C291D52B6234FB00C42B5C /* MRHoverTextButton.m */,
 			);
 			path = ViewController;
-			sourceTree = "<group>";
-		};
-		DA0200102F69490000EDBE7F /* SourceHub */ = {
-			isa = PBXGroup;
-			children = (
-				DA0200062F69490000EDBE7F /* MRTVBoxModels.h */,
-				DA0200072F69490000EDBE7F /* MRTVBoxModels.m */,
-				DA0200082F69490000EDBE7F /* MRTVBoxSourceManager.h */,
-				DA0200092F69490000EDBE7F /* MRTVBoxSourceManager.m */,
-				DA02000A2F69490000EDBE7F /* MRSourceHubPosterItem.h */,
-				DA02000B2F69490000EDBE7F /* MRSourceHubPosterItem.m */,
-				DA02000C2F69490000EDBE7F /* MRSourceHubDetailViewController.h */,
-				DA02000D2F69490000EDBE7F /* MRSourceHubDetailViewController.m */,
-				DA02000E2F69490000EDBE7F /* MRSourceHubViewController.h */,
-				DA02000F2F69490000EDBE7F /* MRSourceHubViewController.m */,
-				DA0200112F69490000EDBE7F /* MRSourceHubConfigSheetViewController.h */,
-				DA0200122F69490000EDBE7F /* MRSourceHubConfigSheetViewController.m */,
-			);
-			path = SourceHub;
 			sourceTree = "<group>";
 		};
 		DD0443DB27E7749800CB946B /* MRActionKit */ = {
@@ -390,7 +353,6 @@
 				DA0100062F69490000EDBE7F /* MRM3UParser.m */,
 				C92F1A1F2DAE239C00540BD5 /* CustomView */,
 				C98E41692D9A281A0076F2F8 /* ViewController */,
-				DA0200102F69490000EDBE7F /* SourceHub */,
 				DD050F9A25A43A1300F01E2F /* DragView */,
 				DD050F9425A43A1300F01E2F /* MRUtil */,
 				DD0443DB27E7749800CB946B /* MRActionKit */,
@@ -491,7 +453,7 @@
 /* End PBXProject section */
 
 /* Begin PBXReferenceProxy section */
-		1B1684762DC4EF9600A1BA88 /* FSPlayer.framework */ = {
+		1B1684762DC4EF9600A1BA88 /* FSPlayer-iOS.framework */ = {
 			isa = PBXReferenceProxy;
 			fileType = wrapper.framework;
 			name = "FSPlayer-iOS.framework";
@@ -568,12 +530,6 @@
 				C986F7BA2DADF2C6006D5F4E /* MRInputURLViewController.m in Sources */,
 				DA0100012F69490000EDBE7F /* MRMediaItem.m in Sources */,
 				DA0100022F69490000EDBE7F /* MRM3UParser.m in Sources */,
-				DA0200012F69490000EDBE7F /* MRTVBoxModels.m in Sources */,
-				DA0200022F69490000EDBE7F /* MRTVBoxSourceManager.m in Sources */,
-				DA0200032F69490000EDBE7F /* MRSourceHubPosterItem.m in Sources */,
-				DA0200042F69490000EDBE7F /* MRSourceHubDetailViewController.m in Sources */,
-				DA0200052F69490000EDBE7F /* MRSourceHubViewController.m in Sources */,
-				DA0200132F69490000EDBE7F /* MRSourceHubConfigSheetViewController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -747,7 +703,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 11.5;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
 				MARKETING_VERSION = 0.10.8;
 				PRODUCT_BUNDLE_IDENTIFIER = "cn.debugly.AuraPlayer.${DEVELOPMENT_TEAM}";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -786,7 +742,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 11.5;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
 				MARKETING_VERSION = 0.10.8;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.debugly.AuraPlayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";

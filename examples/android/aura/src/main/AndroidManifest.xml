@@ -31,11 +31,13 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
         <activity
-            android:name="com.debugly.aura.tv.ui.SourceHubTvActivity"
+            android:name="com.debugly.aura.tv.player.AuraTvPlayerActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|navigation|uiMode"
             android:label="@string/app_name"
             android:screenOrientation="sensorLandscape"
             android:exported="true"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -44,15 +46,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity
-            android:name="com.debugly.aura.tv.player.AuraTvPlayerActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|navigation|uiMode"
-            android:label="@string/app_name"
-            android:screenOrientation="sensorLandscape"
-            android:exported="true"
-            android:supportsPictureInPicture="true"
-            android:resizeableActivity="true"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <activity
             android:name="com.debugly.aura.tv.player.AuraTvLivePlayerActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|navigation|uiMode"

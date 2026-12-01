@@ -17,7 +17,6 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import "MRCocoaBindingUserDefault.h"
 #import "MRInputURLViewController.h"
-#import "MRTVBoxSourceManager.h"
 
 @interface AppDelegate ()
 
@@ -119,18 +118,11 @@
     self.windowCtrl.window = window;
     [window center];
     
-    BOOL hasConfiguredSourceHub = ([MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0);
+    [self.windowCtrl showWindow:nil];
     if ([self.waitHandleArr count] > 0) {
-        [self.windowCtrl showWindow:nil];
         [self application:NSApp openURLs:self.waitHandleArr];
         self.waitHandleArr = nil;
     } else {
-        if (hasConfiguredSourceHub) {
-            [window orderOut:nil];
-            [rootVC openSourceHubWindow:nil];
-        } else {
-            [self.windowCtrl showWindow:nil];
-        }
         dispatch_async(dispatch_get_main_queue(), ^{
             NSArray *args = [[NSProcessInfo processInfo] arguments];
             NSLog(@"AppDelegate process args: %@", args);
@@ -157,9 +149,6 @@
                 NSLog(@"AppDelegate playOpenedURL: %@", urls);
                 [self.windowCtrl showWindow:nil];
                 [self playOpenedURL:urls];
-            } else if (hasConfiguredSourceHub) {
-                [window orderOut:nil];
-                [rootVC openSourceHubWindow:nil];
             }
         });
     }
@@ -167,13 +156,6 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag
 {
-    if (!self.windowCtrl.window.isVisible && [MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0) {
-        NSViewController *vc = self.windowCtrl.window.contentViewController;
-        if ([vc isKindOfClass:[MRRootViewController class]]) {
-            [(MRRootViewController *)vc openSourceHubWindow:sender];
-            return YES;
-        }
-    }
     if ([self.windowCtrl.window isMiniaturized]) {
         [self.windowCtrl.window deminiaturize:sender];
     } else {
@@ -222,14 +204,6 @@
 {
     MRInputURLViewController *inputVC = [[MRInputURLViewController alloc]init];
     [self.windowCtrl.window.contentViewController presentViewControllerAsModalWindow:inputVC];
-}
-
-- (IBAction)openSourceHub:(id)sender
-{
-    NSViewController *vc = self.windowCtrl.window.contentViewController;
-    if ([vc isKindOfClass:[MRRootViewController class]]) {
-        [(MRRootViewController *)vc openSourceHubWindow:sender];
-    }
 }
 
 - (IBAction)showPreferencesPanel:(id)sender

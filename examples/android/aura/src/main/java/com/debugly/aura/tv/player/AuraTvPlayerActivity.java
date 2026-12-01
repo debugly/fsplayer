@@ -408,6 +408,25 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
         resLp.rightMargin = TvUiKit.dp(this, 10);
         mTopBar.addView(mResolutionBadge, resLp);
 
+        TextView openBtn = TvUiKit.makeActionButton(this, "打开地址", false);
+        openBtn.setOnClickListener(v -> {
+            android.widget.EditText address = new android.widget.EditText(this);
+            address.setSingleLine(true);
+            address.setHint("播放地址或文件路径");
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("打开地址")
+                    .setView(address)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("播放", (dialog, which) -> {
+                        String url = address.getText().toString().trim();
+                        if (url.isEmpty()) return;
+                        mRawPlaylist.add(new PlaylistItemMeta(url, url, "", "", false));
+                        rebuildDisplayPlaylist();
+                        playItemAtRawIndex(mRawPlaylist.size() - 1);
+                    }).show();
+        });
+        mTopBar.addView(openBtn);
+
         TextView snapBtn = TvUiKit.makeActionButton(this, "截图", false);
         snapBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -1834,8 +1853,8 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
         }
 
         if (mRawPlaylist.isEmpty()) {
-            Toast.makeText(this, "无可播放地址", Toast.LENGTH_SHORT).show();
-            finish();
+            mTitleLabel.setText("请选择“打开地址”开始播放");
+            rebuildDisplayPlaylist();
             return;
         }
 
