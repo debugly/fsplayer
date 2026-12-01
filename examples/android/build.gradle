@@ -17,7 +17,7 @@ allprojects {
     }
 }
 
-// Keep Aura's SDK build artifacts separate from standalone AAR builds when :fsplayer is included locally.
+// Keep fsplayerdemo's SDK build artifacts separate from standalone AAR builds when :fsplayer is included locally.
 if (findProject(':fsplayer') != null) {
     project(':fsplayer') {
         layout.buildDirectory.set(rootProject.layout.buildDirectory.dir('fsplayer'))

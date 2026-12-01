@@ -46,7 +46,7 @@ Install JDK 17, Android NDK `27.3.13750724`, CMake `3.22.1`, and Android SDK Pla
 (cd ijkmedia/wrapper/android && ./gradlew :fsplayer:assembleRelease)
 
 # Build the Android sample app
-(cd examples/android && ./gradlew :aura:assembleDebug)
+(cd examples/android && ./gradlew :fsplayerdemo:assembleDebug)
 ```
 
 ## Branch and commit conventions

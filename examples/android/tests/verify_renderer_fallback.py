@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Real Android integration check: Vulkan request -> ES3 -> moving video pixels.
 
-Requires adb and Pillow. Install the current Aura debug APK first, then run:
+Requires adb and Pillow. Install the current FSPlayerDemo debug APK first, then run:
   python3 examples/android/tests/verify_renderer_fallback.py --serial <emulator> \
       --video /data/local/tmp/fs-gles/baseline.mp4 --output <evidence-dir>
 The video must be a moving SDR H264 clip long enough to consume 300 frames.
 --lifecycle also checks direct release/reset after an invalid option. Only the
-com.debugly.aura.debug test application is controlled; no app data is cleared.
+com.debugly.fsplayerdemo.debug test application is controlled; no app data is cleared.
 Evidence stays local. Emulator codec/OES success is not silicon hardware proof.
 """
 import argparse
@@ -19,8 +19,8 @@ import time
 from pathlib import Path
 from PIL import Image
 
-PKG = "com.debugly.aura.debug"
-ACTIVITY = PKG + "/com.debugly.aura.testing.MainActivity"
+PKG = "com.debugly.fsplayerdemo.debug"
+ACTIVITY = PKG + "/com.debugly.fsplayerdemo.testing.MainActivity"
 
 
 def main():

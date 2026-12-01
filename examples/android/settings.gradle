@@ -1,5 +1,5 @@
-rootProject.name = "aura-android"
+rootProject.name = "fsplayerdemo"
 
 include ':fsplayer'
 project(':fsplayer').projectDir = file('../../ijkmedia/wrapper/android/fsplayer')
-include ':aura'
+include ':fsplayerdemo'
