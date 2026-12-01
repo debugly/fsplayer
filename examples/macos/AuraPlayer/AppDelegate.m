@@ -17,6 +17,7 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import "MRCocoaBindingUserDefault.h"
 #import "MRInputURLViewController.h"
+#import "MRTVBoxSourceManager.h"
 
 @interface AppDelegate ()
 
@@ -77,6 +78,10 @@
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification
 {
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{
+        @"NSTreatUnknownArgumentsAsOpen": @"NO"
+    }];
+
     int a = 0x11223344;
     char *c = (char *)&a;
     printf("%02X,%02X,%02X,%02X\n",c[0],c[1],c[2],c[3]);
@@ -100,9 +105,11 @@
     // Insert code here to initialize your application
     NSWindowStyleMask mask = NSWindowStyleMaskBorderless | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
     
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600) styleMask:mask backing:NSBackingStoreBuffered defer:YES];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1120, 600) styleMask:mask backing:NSBackingStoreBuffered defer:YES];
+    window.releasedWhenClosed = NO;
     
-    window.contentViewController = [[MRRootViewController alloc] init];
+    MRRootViewController *rootVC = [[MRRootViewController alloc] init];
+    window.contentViewController = rootVC;
     if (window.contentViewController.title) {
         window.title = window.contentViewController.title;
     }
@@ -111,32 +118,48 @@
     self.windowCtrl = [[WindowController alloc] init];
     self.windowCtrl.window = window;
     [window center];
-    [self.windowCtrl showWindow:nil];
     
+    BOOL hasConfiguredSourceHub = ([MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0);
     if ([self.waitHandleArr count] > 0) {
+        [self.windowCtrl showWindow:nil];
         [self application:NSApp openURLs:self.waitHandleArr];
         self.waitHandleArr = nil;
     } else {
+        if (hasConfiguredSourceHub) {
+            [window orderOut:nil];
+            [rootVC openSourceHubWindow:nil];
+        } else {
+            [self.windowCtrl showWindow:nil];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             NSArray *args = [[NSProcessInfo processInfo] arguments];
             NSLog(@"AppDelegate process args: %@", args);
+            NSMutableArray *urls = [NSMutableArray array];
             if (args.count > 1) {
-                NSMutableArray *urls = [NSMutableArray array];
                 for (NSUInteger i = 1; i < args.count; i++) {
                     NSString *arg = args[i];
-                    if ([arg hasPrefix:@"-"]) continue;
+                    if ([arg hasPrefix:@"-"]) {
+                        // Skip the value of Apple/Xcode launch flags such as "-NSDocumentRevisionsDebugMode YES"
+                        if (i + 1 < args.count && ![args[i + 1] hasPrefix:@"-"]) {
+                            i++;
+                        }
+                        continue;
+                    }
                     NSURL *url = [NSURL URLWithString:arg];
-                    if (!url || !url.scheme) {
-                        url = [NSURL fileURLWithPath:arg];
-                    }
-                    if (url) {
+                    if (url && url.scheme.length > 1) {
                         [urls addObject:url];
+                    } else if ([[NSFileManager defaultManager] fileExistsAtPath:arg]) {
+                        [urls addObject:[NSURL fileURLWithPath:arg]];
                     }
                 }
-                if (urls.count > 0) {
-                    NSLog(@"AppDelegate playOpenedURL: %@", urls);
-                    [self playOpenedURL:urls];
-                }
+            }
+            if (urls.count > 0) {
+                NSLog(@"AppDelegate playOpenedURL: %@", urls);
+                [self.windowCtrl showWindow:nil];
+                [self playOpenedURL:urls];
+            } else if (hasConfiguredSourceHub) {
+                [window orderOut:nil];
+                [rootVC openSourceHubWindow:nil];
             }
         });
     }
@@ -144,6 +167,13 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag
 {
+    if (!self.windowCtrl.window.isVisible && [MRTVBoxSourceManager sharedManager].activeSubscriptionURL.length > 0) {
+        NSViewController *vc = self.windowCtrl.window.contentViewController;
+        if ([vc isKindOfClass:[MRRootViewController class]]) {
+            [(MRRootViewController *)vc openSourceHubWindow:sender];
+            return YES;
+        }
+    }
     if ([self.windowCtrl.window isMiniaturized]) {
         [self.windowCtrl.window deminiaturize:sender];
     } else {
@@ -194,6 +224,14 @@
     [self.windowCtrl.window.contentViewController presentViewControllerAsModalWindow:inputVC];
 }
 
+- (IBAction)openSourceHub:(id)sender
+{
+    NSViewController *vc = self.windowCtrl.window.contentViewController;
+    if ([vc isKindOfClass:[MRRootViewController class]]) {
+        [(MRRootViewController *)vc openSourceHubWindow:sender];
+    }
+}
+
 - (IBAction)showPreferencesPanel:(id)sender
 {
     
@@ -207,6 +245,24 @@
     [self.windowCtrl.window.contentViewController presentViewControllerAsModalWindow:vc];
 }
 
+- (NSArray<NSURL *> *)filterValidMediaURLs:(NSArray<NSURL *> *)urlArr
+{
+    NSMutableArray<NSURL *> *valid = [NSMutableArray array];
+    for (NSURL *url in urlArr) {
+        if (![url isKindOfClass:[NSURL class]]) continue;
+        if (url.isFileURL) {
+            if (url.path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+                [valid addObject:url];
+            }
+        } else if (url.scheme.length > 1) {
+            [valid addObject:url];
+        } else if (url.absoluteString.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:url.absoluteString]) {
+            [valid addObject:[NSURL fileURLWithPath:url.absoluteString]];
+        }
+    }
+    return valid;
+}
+
 - (BOOL)application:(NSApplication *)sender openFile:(nonnull NSString *)filename
 {
     [self application:sender openFiles:@[filename]];
@@ -217,31 +273,43 @@
 {
     NSMutableArray *urlArr = [NSMutableArray array];
     for (NSString *file in filenames) {
+        if ([file hasPrefix:@"-"]) continue;
         if ([file hasPrefix:@"/"]) {
+            if ([[NSFileManager defaultManager] fileExistsAtPath:file]) {
+                [urlArr addObject:[NSURL fileURLWithPath:file]];
+            }
+        } else if ([file containsString:@"://"]) {
+            NSURL *u = [NSURL URLWithString:file];
+            if (u && u.scheme.length > 1) {
+                [urlArr addObject:u];
+            }
+        } else if ([[NSFileManager defaultManager] fileExistsAtPath:file]) {
             [urlArr addObject:[NSURL fileURLWithPath:file]];
-        } else {
-            [urlArr addObject:[NSURL URLWithString:file]];
         }
     }
     
-    [self application:sender openURLs:urlArr];
+    if (urlArr.count > 0) {
+        [self application:sender openURLs:urlArr];
+    }
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urlArr
 {
-    if ([urlArr count] > 0) {
+    NSArray<NSURL *> *validURLs = [self filterValidMediaURLs:urlArr];
+    if ([validURLs count] > 0) {
         if (!self.windowCtrl) {
-            self.waitHandleArr = urlArr;
+            self.waitHandleArr = validURLs;
         } else {
-            if ([urlArr count] == 1) {
-                NSURL *url = [urlArr firstObject];
+            if ([validURLs count] == 1) {
+                NSURL *url = [validURLs firstObject];
                 NSError *err = nil;
                 if ([MRActionManager handleActionWithURL:[url absoluteString] error:&err]) {
                     return;
                 }
             }
             
-            [self playOpenedURL:urlArr];
+            [self.windowCtrl showWindow:nil];
+            [self playOpenedURL:validURLs];
             [NSApp activateIgnoringOtherApps:YES];
         }
     }

@@ -197,7 +197,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     _vibrantView.state = NSVisualEffectStateActive;
     [self.view addSubview:_vibrantView];
     
-    // 2. Header Bar View (with 32pt top inset for macOS window title bar)
+    // 2. Header Bar View
     _headerView = [[NSView alloc] init];
     _headerView.translatesAutoresizingMaskIntoConstraints = NO;
     _headerView.wantsLayer = YES;
@@ -216,7 +216,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     titleLb.selectable = NO;
     titleLb.stringValue = @"播放列表";
     titleLb.font = [NSFont systemFontOfSize:15 weight:NSFontWeightBold];
-    titleLb.textColor = [NSColor colorWithWhite:0.65 alpha:1.0];
+    titleLb.textColor = [NSColor whiteColor];
     [headerContent addSubview:titleLb];
     
     _countLb = [[NSTextField alloc] init];
@@ -265,9 +265,9 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
         [_headerView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [_headerView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_headerView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_headerView.heightAnchor constraintEqualToConstant:80],
+        [_headerView.heightAnchor constraintEqualToConstant:48],
         
-        [headerContent.topAnchor constraintEqualToAnchor:_headerView.topAnchor constant:32],
+        [headerContent.topAnchor constraintEqualToAnchor:_headerView.topAnchor],
         [headerContent.leadingAnchor constraintEqualToAnchor:_headerView.leadingAnchor],
         [headerContent.trailingAnchor constraintEqualToAnchor:_headerView.trailingAnchor],
         [headerContent.bottomAnchor constraintEqualToAnchor:_headerView.bottomAnchor],
@@ -322,7 +322,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
         [_scrollView.topAnchor constraintEqualToAnchor:_headerView.bottomAnchor],
         [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
     ]];
     
     // 4. Empty State View
@@ -368,7 +368,7 @@ static NSString * const kMRPlaylistSortAlphabeticalKey = @"MRPlaylistSortAlphabe
     
     [NSLayoutConstraint activateConstraints:@[
         [_emptyStateView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_emptyStateView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:20],
+        [_emptyStateView.centerYAnchor constraintEqualToAnchor:_scrollView.centerYAnchor],
         [_emptyStateView.widthAnchor constraintEqualToConstant:240],
         
         [emptyIconLb.topAnchor constraintEqualToAnchor:_emptyStateView.topAnchor],

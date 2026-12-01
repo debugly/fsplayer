@@ -248,8 +248,29 @@ typedef CGRect NSRect;
 #endif
 
     [self setupDisplayLink];
-
-    self.device = MTLCreateSystemDefaultDevice();
+    
+#if TARGET_OS_OSX && DEBUG
+    if (access("/System/Library/Frameworks/Metal.framework/Versions/A/MetalOld.dylib", F_OK) == 0) {
+        setenv("METAL_DEVICE_WRAPPER_TYPE", "0", 1);
+        unsetenv("METAL_DEBUG_ERROR_MODE");
+    }
+#endif
+    id<MTLDevice> mtlDevice = MTLCreateSystemDefaultDevice();
+#if TARGET_OS_OSX && DEBUG
+    if (mtlDevice && access("/System/Library/Frameworks/Metal.framework/Versions/A/MetalOld.dylib", F_OK) == 0) {
+        SEL baseSel = NSSelectorFromString(@"baseObject");
+        if ([mtlDevice isKindOfClass:NSClassFromString(@"MTLToolsObject")] && [mtlDevice respondsToSelector:baseSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            id rawDevice = [mtlDevice performSelector:baseSel];
+#pragma clang diagnostic pop
+            if (rawDevice) {
+                mtlDevice = rawDevice;
+            }
+        }
+    }
+#endif
+    self.device = mtlDevice;
     if (!self.device) {
         ALOGE("Can't Create Metal Device.");
         return NO;

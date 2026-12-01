@@ -28,6 +28,7 @@
 #import "MRCocoaBindingUserDefault.h"
 #import "MRM3UParser.h"
 #import "MRMediaItem.h"
+#import "MRSourceHubViewController.h"
 #import <objc/runtime.h>
 
 static NSString* lastPlayedKey = @"__lastPlayedKey";
@@ -65,29 +66,13 @@ static NSString *MRFormatPlayedTime(double currentPosition, double duration) {
     return [NSString stringWithFormat:@"%d:%02d / %d:%02d", posM, posS, durM, durS];
 }
 
+static const CGFloat MRPlaybackControlsHeight = 70;
+
 @class MRVolumeHoverPillView;
 
-@interface MROverlayView : NSView
-@property (nonatomic, copy) void (^onClickOutside)(void);
-@property (nonatomic, weak) NSView *innerPanelView;
-@end
-
-@implementation MROverlayView
-
-- (void)mouseDown:(NSEvent *)event {
-    NSPoint locationInView = [self convertPoint:[event locationInWindow] fromView:nil];
-    if (self.innerPanelView && !NSPointInRect(locationInView, self.innerPanelView.frame)) {
-        if (self.onClickOutside) {
-            self.onClickOutside();
-        }
-    } else {
-        [super mouseDown:event];
-    }
-}
-
-@end
-
 @interface MRRootViewController ()<MRDragViewDelegate,MRTrackingViewDelegate,NSMenuDelegate,FSVideoRenderingDelegate>
+@property (nonatomic, strong) NSVisualEffectView *playerTitleBar;
+@property (nonatomic, strong) NSTextField *playerTitleLabel;
 
 @property (nonatomic, weak) IBOutlet NSView *playerContainer;
 @property (nonatomic, weak) IBOutlet NSView *siderBarContainer;
@@ -131,8 +116,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 @property (nonatomic, assign) MRSidebarType activeSidebarType;
 @property (nonatomic, strong) MRPlaylistViewController *playlistVC;
 
-@property (nonatomic, strong) MROverlayView *sidebarOverlayView;
-@property (nonatomic, strong) NSLayoutConstraint *sidebarTrailingConstraint;
+@property (nonatomic, weak) NSView *activeSidebarPanel;
 @property (nonatomic, strong) NSView *leftScreenshotPillView;
 @property (nonatomic, strong) MRHoverColorButton *screenshotBtn;
 @property (nonatomic, strong) MRHoverColorButton *recordBtn;
@@ -145,6 +129,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 @property (nonatomic, strong) NSView *hoverTimePill;
 @property (nonatomic, strong) NSTextField *hoverTimeLb;
 @property (nonatomic, strong) NSLayoutConstraint *hoverTimeCenterXConstraint;
+
+@property (nonatomic, strong, nullable) NSWindow *sourceHubWindow;
+@property (nonatomic, strong, nullable) MRSourceHubViewController *sourceHubVC;
 
 @end
 
@@ -335,10 +322,12 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     [self observerCocoaBingsChange];
     [self setupUpgradedPlaybackControls];
+    [self setupPlayerTitleBar];
     
     OBSERVER_NOTIFICATION(self, _playExplorerMovies:,kPlayExplorerMovieNotificationName_G, nil);
     OBSERVER_NOTIFICATION(self, _playNetMovies:,kPlayNetMovieNotificationName_G, nil);
     OBSERVER_NOTIFICATION(self, _appWillTerminate:, NSApplicationWillTerminateNotification, nil);
+    OBSERVER_NOTIFICATION(self, _playerWindowWillClose:, NSWindowWillCloseNotification, nil);
     [self prepareRightMenu];
     __weakSelf__
     [self.playerSlider onDraggedIndicator:^(double progress, MRProgressIndicator * _Nonnull indicator, BOOL isEndDrag) {
@@ -363,6 +352,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     self.playedTimeLb.stringValue = @"--:-- / --:--";
     
     [self loadSavedPlaylist];
+    [self presentSidebarWithType:MRSidebarTypePlaylist];
 }
 
 - (void)_appWillTerminate:(NSNotification *)notifi
@@ -370,10 +360,24 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [self savePlaylist];
 }
 
+- (void)_playerWindowWillClose:(NSNotification *)notifi
+{
+    if (notifi.object == self.view.window) {
+        if (self.player && self.player.isPictureInPictureActive) {
+            [self.player stopPictureInPicture];
+        }
+        [self dismissSettingsSidebar];
+        [self onStop];
+        [self savePlaylist];
+    }
+}
+
 - (void)viewDidAppear {
     [super viewDidAppear];
     [self applyPlayerBackgroundSettings];
     if (self.view.window) {
+        self.view.window.titleVisibility = NSWindowTitleHidden;
+        self.view.window.titlebarAppearsTransparent = YES;
         self.view.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     }
 }
@@ -463,13 +467,13 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     self.playerCtrlPanel = [[NSView alloc] init];
     self.playerCtrlPanel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.playerContainer addSubview:self.playerCtrlPanel];
+    [self.view addSubview:self.playerCtrlPanel positioned:NSWindowAbove relativeTo:self.siderBarContainer];
     
     [NSLayoutConstraint activateConstraints:@[
         [self.playerCtrlPanel.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
-        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.playerContainer.trailingAnchor],
+        [self.playerCtrlPanel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.playerCtrlPanel.bottomAnchor constraintEqualToAnchor:self.playerContainer.bottomAnchor],
-        [self.playerCtrlPanel.heightAnchor constraintEqualToConstant:70]
+        [self.playerCtrlPanel.heightAnchor constraintEqualToConstant:MRPlaybackControlsHeight]
     ]];
     
     self.seekCostLb = [NSTextField labelWithString:@""];
@@ -528,6 +532,18 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [self.playerSlider setContentHuggingPriority:50 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [self.playerSlider setContentCompressionResistancePriority:50 forOrientation:NSLayoutConstraintOrientationHorizontal];
     
+    MRHoverColorButton *sourceHubBtn = [[MRHoverColorButton alloc] init];
+    if (@available(macOS 11.0, *)) {
+        sourceHubBtn.image = [NSImage imageWithSystemSymbolName:@"tv" accessibilityDescription:@"影视库"];
+    } else {
+        sourceHubBtn.image = [NSImage imageNamed:NSImageNameNetwork];
+    }
+    sourceHubBtn.toolTip = @"影视库 / JSON 源";
+    [sourceHubBtn.widthAnchor constraintEqualToConstant:20].active = YES;
+    [sourceHubBtn.heightAnchor constraintEqualToConstant:20].active = YES;
+    sourceHubBtn.target = self;
+    sourceHubBtn.action = @selector(openSourceHubWindow:);
+
     MRHoverColorButton *playlistBtn = [[MRHoverColorButton alloc] init];
     if (@available(macOS 11.0, *)) {
         playlistBtn.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:nil];
@@ -563,7 +579,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     [self updatePlayPauseBtnState:YES];
     
-    NSStackView *rightPillStack = [NSStackView stackViewWithViews:@[playlistBtn, settingsBtn, self.fullscreenBtn]];
+    NSStackView *rightPillStack = [NSStackView stackViewWithViews:@[sourceHubBtn, playlistBtn, settingsBtn, self.fullscreenBtn]];
     rightPillStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     rightPillStack.alignment = NSLayoutAttributeCenterY;
     rightPillStack.spacing = 15;
@@ -641,7 +657,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.hoverTimePill.hidden = YES;
     }];
     
-    [self.playerContainer addSubview:self.volumePillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
+    [self.view addSubview:self.volumePillView positioned:NSWindowAbove relativeTo:self.playerCtrlPanel];
     self.volumePillView.alphaValue = self.playerCtrlPanel.alphaValue;
     
     [NSLayoutConstraint activateConstraints:@[
@@ -717,8 +733,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [recordPill.heightAnchor constraintEqualToConstant:54],
         [pipPill.widthAnchor constraintEqualToConstant:54],
         [pipPill.heightAnchor constraintEqualToConstant:54],
-        [self.leftScreenshotPillView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
-        [self.leftScreenshotPillView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]
+        [self.leftScreenshotPillView.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor constant:24],
+        [self.leftScreenshotPillView.centerYAnchor constraintEqualToAnchor:self.playerContainer.centerYAnchor]
     ]];
 }
 
@@ -795,6 +811,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     NSArray *movies = info[@"obj"];
     
     if ([movies count] > 0) {
+        [self.view.window makeKeyAndOrderFront:nil];
         // 追加到列表，开始播放（不主动清空已有播放列表）
         [self appendToPlayList:movies append:YES];
     }
@@ -804,6 +821,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 {
     NSDictionary *info = notifi.userInfo;
     NSArray *links = info[@"links"];
+    BOOL isLive = [info[@"isLive"] boolValue];
     NSMutableArray *videos = [NSMutableArray array];
     
     for (NSString *link in links) {
@@ -811,6 +829,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     
     if ([videos count] > 0) {
+        [self.view.window makeKeyAndOrderFront:nil];
         // Check if any URL is an M3U playlist
         BOOL hasM3U = NO;
         for (NSString *link in videos) {
@@ -822,7 +841,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         
         if (hasM3U) {
             // Parse M3U playlists and expand into individual stream URLs
-            [self expandM3UPlaylists:videos];
+            [self expandM3UPlaylists:videos isLive:isLive];
             return;
         }
         
@@ -831,6 +850,11 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [self.playlistBookmarks removeAllObjects];
         [self.playlistMeta removeAllObjects];
         [self.playList addObjectsFromArray:videos];
+        if (isLive) {
+            for (NSString *link in videos) {
+                self.playlistMeta[link] = @{@"isLive": @(YES)};
+            }
+        }
         [self savePlaylist];
         [self onStop];
         [self playFirstIfNeed];
@@ -839,7 +863,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 #pragma mark - M3U Playlist Expansion
 
-- (void)expandM3UPlaylists:(NSArray<NSString *> *)urls
+- (void)expandM3UPlaylists:(NSArray<NSString *> *)urls isLive:(BOOL)isLive
 {
     [self.playList removeAllObjects];
     [self.playlistMeta removeAllObjects];
@@ -862,13 +886,17 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                             allMeta[itemURL] = @{
                                 @"title": item[@"title"] ?: @"",
                                 @"logo": item[@"logo"] ?: @"",
-                                @"group": item[@"group"] ?: @""
+                                @"group": item[@"group"] ?: @"",
+                                @"isLive": @(isLive)
                             };
                         }
                     }
                 } else {
                     // Fallback: add the M3U URL itself as a single item
                     [allURLs addObject:url];
+                    if (isLive) {
+                        allMeta[url] = @{@"isLive": @(YES)};
+                    }
                     NSLog(@"[M3U] Failed to parse playlist, adding as raw URL: %@ (error: %@)", url, error);
                 }
                 
@@ -882,6 +910,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         } else {
             // Non-M3U URL — add directly
             [allURLs addObject:url];
+            if (isLive) {
+                allMeta[url] = @{@"isLive": @(YES)};
+            }
             pendingCount--;
         }
     }
@@ -1057,106 +1088,141 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [self onToggleSettingsSideBar:nil];
 }
 
-- (void)presentSidebarWithType:(MRSidebarType)type
+#pragma mark - Source Hub (Yingshicang JSON Sources)
+
+- (void)openSourceHubWindow:(id)sender
 {
-    NSViewController *vc = [self viewControllerForSidebarType:type];
-    NSView *panel = vc.view;
-    panel.translatesAutoresizingMaskIntoConstraints = NO;
-    
-    // If overlay already exists (swapping between Settings & Playlist)
-    if (self.sidebarOverlayView) {
-        if (self.sidebarOverlayView.innerPanelView) {
-            [self.sidebarOverlayView.innerPanelView removeFromSuperview];
+    if (!self.sourceHubWindow) {
+        self.sourceHubVC = [[MRSourceHubViewController alloc] init];
+        __weakSelf__
+        self.sourceHubVC.onPlayBatch = ^(NSArray<NSString *> *urls, NSDictionary<NSString *, NSDictionary *> *metadata, NSInteger startIndex) {
+            __strongSelf__
+            if (urls.count == 0) return;
+            if (self.player && self.player.isPictureInPictureActive) {
+                [self.player stopPictureInPicture];
+            }
+            [self.playList removeAllObjects];
+            [self.playlistBookmarks removeAllObjects];
+            [self.playlistMeta removeAllObjects];
+            [self.playList addObjectsFromArray:urls];
+            if (metadata.count > 0) {
+                [self.playlistMeta addEntriesFromDictionary:metadata];
+            }
+            [self savePlaylist];
+            [self updatePlaylistView];
+
+            NSInteger targetIdx = (startIndex >= 0 && startIndex < (NSInteger)urls.count) ? startIndex : 0;
+            [self.view.window makeKeyAndOrderFront:nil];
+            [self playURL:urls[targetIdx]];
+        };
+        self.sourceHubVC.onOpenLive = ^(NSString *liveURL) {
+            __strongSelf__
+            if (liveURL.length == 0) return;
+            if (self.player && self.player.isPictureInPictureActive) {
+                [self.player stopPictureInPicture];
+            }
+            [self.view.window makeKeyAndOrderFront:nil];
+            NSDictionary *dic = @{@"links": @[liveURL], @"isLive": @(YES)};
+            POST_NOTIFICATION(kPlayNetMovieNotificationName_G, self, dic);
+        };
+
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 980, 660)
+                                                    styleMask:mask
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        win.title = @"Aura 影视库";
+        win.titleVisibility = NSWindowTitleHidden;
+        win.titlebarAppearsTransparent = YES;
+        if (@available(macOS 11.0, *)) {
+            win.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         }
-        self.sidebarOverlayView.innerPanelView = panel;
-        [self.sidebarOverlayView addSubview:panel];
-        
-        NSLayoutConstraint *widthConstraint = [panel.widthAnchor constraintEqualToConstant:320];
-        NSLayoutConstraint *topConstraint = [panel.topAnchor constraintEqualToAnchor:self.sidebarOverlayView.topAnchor];
-        NSLayoutConstraint *bottomConstraint = [panel.bottomAnchor constraintEqualToAnchor:self.sidebarOverlayView.bottomAnchor];
-        NSLayoutConstraint *trailingConstraint = [panel.trailingAnchor constraintEqualToAnchor:self.sidebarOverlayView.trailingAnchor constant:0];
-        [NSLayoutConstraint activateConstraints:@[widthConstraint, topConstraint, bottomConstraint, trailingConstraint]];
-        self.sidebarTrailingConstraint = trailingConstraint;
-        self.activeSidebarType = type;
-        return;
+        win.backgroundColor = [NSColor colorWithRed:0.07 green:0.08 blue:0.10 alpha:1.0];
+        win.minSize = NSMakeSize(760, 520);
+        win.releasedWhenClosed = NO;
+        if (@available(macOS 10.14, *)) {
+            win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        }
+        win.contentViewController = self.sourceHubVC;
+        [win center];
+        self.sourceHubWindow = win;
     }
-    
-    // Create full screen overlay view
-    MROverlayView *overlay = [[MROverlayView alloc] initWithFrame:self.view.bounds];
-    overlay.translatesAutoresizingMaskIntoConstraints = NO;
-    overlay.wantsLayer = YES;
-    overlay.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.0].CGColor;
-    [self.view addSubview:overlay];
-    self.sidebarOverlayView = overlay;
-    self.activeSidebarType = type;
-    
-    // Fill superview constraints for overlay
-    [NSLayoutConstraint activateConstraints:@[
-        [overlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [overlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [overlay.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [overlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-    ]];
-    
-    // Set up click outside callback
-    __weakSelf__
-    overlay.onClickOutside = ^{
-        __strongSelf__
-        [self dismissSettingsSidebar];
-    };
-    
-    [overlay addSubview:panel];
-    overlay.innerPanelView = panel;
-    
-    // Set width to 320 and anchor top, bottom, and right (initially offscreen)
-    NSLayoutConstraint *widthConstraint = [panel.widthAnchor constraintEqualToConstant:320];
-    NSLayoutConstraint *topConstraint = [panel.topAnchor constraintEqualToAnchor:overlay.topAnchor];
-    NSLayoutConstraint *bottomConstraint = [panel.bottomAnchor constraintEqualToAnchor:overlay.bottomAnchor];
-    self.sidebarTrailingConstraint = [panel.trailingAnchor constraintEqualToAnchor:overlay.trailingAnchor constant:320];
-    
-    [NSLayoutConstraint activateConstraints:@[widthConstraint, topConstraint, bottomConstraint, self.sidebarTrailingConstraint]];
-    
-    [overlay layoutSubtreeIfNeeded];
-    
-    // Animate slide-in and background dimming
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext * _Nonnull context) {
-        context.duration = 0.3;
-        context.allowsImplicitAnimation = YES;
-        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        
-        self.sidebarTrailingConstraint.animator.constant = 0;
-        overlay.animator.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.25].CGColor;
-    }];
+
+    BOOL isCurrentlyPlaying = (self.player != nil && [self.player isPlaying]);
+
+    if (isCurrentlyPlaying) {
+        if ([self isPictureInPictureSupported] && !self.player.isPictureInPictureActive) {
+            [self.player startPictureInPicture];
+            [self updatePictureInPictureButtonUI];
+        }
+        [self.sourceHubWindow makeKeyAndOrderFront:sender];
+        [NSApp activateIgnoringOtherApps:YES];
+    } else {
+        [self.sourceHubWindow makeKeyAndOrderFront:sender];
+        [NSApp activateIgnoringOtherApps:YES];
+        [self.view.window orderOut:nil];
+    }
 }
 
-- (void)presentSettingsSidebar
+- (void)presentSidebarWithType:(MRSidebarType)type
 {
-    [self presentSidebarWithType:MRSidebarTypeSettings];
+    NSView *panel = [self viewControllerForSidebarType:type].view;
+    [self.activeSidebarPanel removeFromSuperview];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.siderBarContainer addSubview:panel];
+    self.siderBarWidthConstraint.constant = 320;
+    panel.additionalSafeAreaInsets = NSEdgeInsetsMake(0, 0, MRPlaybackControlsHeight, 0);
+    [NSLayoutConstraint activateConstraints:@[
+        [panel.leadingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
+        [panel.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.trailingAnchor],
+        [panel.topAnchor constraintEqualToAnchor:self.siderBarContainer.topAnchor],
+        [panel.bottomAnchor constraintEqualToAnchor:self.siderBarContainer.bottomAnchor],
+    ]];
+    self.activeSidebarPanel = panel;
+    self.activeSidebarType = type;
+    [self toggleTitleBar:YES];
 }
 
 - (void)dismissSettingsSidebar
 {
-    if (!self.sidebarOverlayView) return;
-    
-    MROverlayView *overlay = self.sidebarOverlayView;
-    self.sidebarOverlayView = nil; // Clear reference to avoid races
+    [self.activeSidebarPanel removeFromSuperview];
+    self.activeSidebarPanel = nil;
     self.activeSidebarType = MRSidebarTypeNone;
-    
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext * _Nonnull context) {
-        context.duration = 0.25;
-        context.allowsImplicitAnimation = YES;
-        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        
-        self.sidebarTrailingConstraint.animator.constant = 320;
-        overlay.animator.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.0].CGColor;
-    } completionHandler:^{
-        [overlay removeFromSuperview];
-    }];
+    self.siderBarWidthConstraint.constant = 0;
+}
+
+- (void)setupPlayerTitleBar
+{
+    NSVisualEffectView *bar = [[NSVisualEffectView alloc] init];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    bar.material = NSVisualEffectMaterialHUDWindow;
+    bar.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    [self.view addSubview:bar];
+    self.playerTitleBar = bar;
+
+    NSTextField *label = [NSTextField labelWithString:self.title];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    label.alignment = NSTextAlignmentCenter;
+    label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    label.maximumNumberOfLines = 1;
+    [bar addSubview:label];
+    self.playerTitleLabel = label;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.topAnchor constraintEqualToAnchor:self.playerContainer.topAnchor],
+        [bar.leadingAnchor constraintEqualToAnchor:self.playerContainer.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.siderBarContainer.leadingAnchor],
+        [bar.heightAnchor constraintEqualToConstant:28],
+        [label.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [label.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:76],
+        [label.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-76],
+    ]];
 }
 
 - (void)toggleTitleBar:(BOOL)show
 {
-    if (self.sidebarOverlayView) {
+    if (self.activeSidebarPanel) {
         show = YES;
     }
     
@@ -1164,9 +1230,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         return;
     }
     
-    if (show == self.view.window.titlebarAppearsTransparent) {
-        self.view.window.titlebarAppearsTransparent = !show;
-        self.view.window.titleVisibility = show ? NSWindowTitleVisible : NSWindowTitleHidden;
+    if (show == self.playerTitleBar.hidden) {
+        self.playerTitleBar.hidden = !show;
         [[self.view.window standardWindowButton:NSWindowCloseButton] setHidden:!show];
         [[self.view.window standardWindowButton:NSWindowMiniaturizeButton] setHidden:!show];
         [[self.view.window standardWindowButton:NSWindowZoomButton] setHidden:!show];
@@ -1182,17 +1247,11 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 - (void)trackingView:(MRTrackingView *)view mouseEntered:(NSEvent *)event
 {
-    if ([event locationInWindow].y > self.view.bounds.size.height - 35) {
-        return;
-    }
     [self toggleTitleBar:YES];
 }
 
 - (void)trackingView:(MRTrackingView *)view mouseMoved:(NSEvent *)event
 {
-    if ([event locationInWindow].y > self.view.bounds.size.height - 35) {
-        return;
-    }
     [self toggleTitleBar:YES];
 }
 
@@ -1753,7 +1812,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         // Setup videoAux in container
         videoAux.frame = self.playerContainer.bounds;
         videoAux.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [self.playerContainer addSubview:videoAux positioned:NSWindowBelow relativeTo:self.playerCtrlPanel];
+        [self.playerContainer addSubview:videoAux positioned:NSWindowBelow relativeTo:nil];
         
         // Setup main render view inside videoAux
         NSView<FSVideoRenderingProtocol> *playerView = render1;
@@ -1803,7 +1862,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         playerView.frame = self.playerContainer.bounds;
         playerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         playerView.allowHDRDirectDisplay = [MRCocoaBindingUserDefault open_hdr];
-        [self.playerContainer addSubview:playerView positioned:NSWindowBelow relativeTo:self.playerCtrlPanel];
+        [self.playerContainer addSubview:playerView positioned:NSWindowBelow relativeTo:nil];
         [playerView setDisplayDelegate:self];
         playerView.autoTransparentBackgroundColor = YES;
     }
@@ -2203,7 +2262,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         return;
     }
     [self destroyPlayer];
-    BOOL isLive = [urlStr hasPrefix:@"rtmp"] || [urlStr hasPrefix:@"rtsp"];
+    BOOL isLive = [self.playlistMeta[urlStr][@"isLive"] boolValue];
     [self perpareFSPlayer:urlStr hwaccel:[self preferHW] isLive:isLive];
     // Use metadata title if available, otherwise fall back to lastPathComponent
     NSString *metaTitle = self.playlistMeta[urlStr][@"title"];
@@ -2217,6 +2276,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     NSString *title = [NSString stringWithFormat:@"(%ld/%ld)%@",(long)idx,[[self playList] count],videoName];
     [self.view.window setTitle:title];
+    self.playerTitleLabel.stringValue = title;
     
     [self updatePlayPauseBtnState:NO];
     self.playCtrlBtn.state = NSControlStateValueOff;
@@ -2690,6 +2750,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 {
     NSLog(@"[PiP] state changed active:%d", self.player.isPictureInPictureActive);
     [self updatePictureInPictureButtonUI];
+    if (!self.player.isPictureInPictureActive && self.player) {
+        [self.view.window makeKeyAndOrderFront:nil];
+    }
 }
 
 - (void)updatePictureInPictureButtonUI
@@ -2733,11 +2796,15 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     }
     if (self.player) {
         NSLog(@"destroy play");
+        if (self.player.isPictureInPictureActive) {
+            [self.player stopPictureInPicture];
+        }
         [[NSNotificationCenter defaultCenter] removeObserver:self name:nil object:self.player];
         [self.renderingView removeFromSuperview];
         [self.player pause];
         [self.player shutdown];
         self.player = nil;
+        [self updatePictureInPictureButtonUI];
         return YES;
     }
     return NO;
@@ -2757,7 +2824,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         self.playingUrl = nil;
     }
     
-    [self.view.window setTitle:@""];
+    [self.view.window setTitle:self.title];
+    self.playerTitleLabel.stringValue = self.title;
+    [self toggleTitleBar:YES];
     self.playedTimeLb.stringValue = @"--:-- / --:--";
     self.playerSlider.playedValue = 0;
     self.playerSlider.preloadValue = 0;

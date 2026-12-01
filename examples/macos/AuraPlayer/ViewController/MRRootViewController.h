@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface MRRootViewController : NSViewController
 
+- (void)openSourceHubWindow:(nullable id)sender;
+
 @end
 
 NS_ASSUME_NONNULL_END

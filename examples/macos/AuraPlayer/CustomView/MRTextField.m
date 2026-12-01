@@ -23,10 +23,10 @@
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event
 {
-    // The command key is the ONLY modifier key being pressed.
-    if (([event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagCommand) {
-        SEL action = NULL;
-        NSString *character = [event charactersIgnoringModifiers];
+    NSEventModifierFlags flags = [event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    NSString *character = [[event charactersIgnoringModifiers] lowercaseString];
+    SEL action = NULL;
+    if (flags == NSEventModifierFlagCommand) {
         if ([character isEqualToString:@"x"]) {
             action = @selector(cut:);
         } else if ([character isEqualToString:@"c"]) {
@@ -35,7 +35,14 @@
             action = @selector(paste:);
         } else if ([character isEqualToString:@"a"]) {
             action = @selector(selectAll:);
+        } else if ([character isEqualToString:@"z"]) {
+            action = @selector(undo:);
         }
+    } else if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [character isEqualToString:@"z"]) {
+        action = @selector(redo:);
+    }
+
+    if (action != NULL) {
         id target = [[self window] firstResponder];
         if ([target respondsToSelector:action]) {
             return [NSApp sendAction:action to:target from:self];
