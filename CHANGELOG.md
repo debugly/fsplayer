@@ -1,10 +1,11 @@
 ## tag 1.1.4
 
 - fix(Apple): correct video range and HDR10 rendering #5
+- fix(Apple): create picture-in-picture controller on demand (#107)
+- fix(iOS): restore audio on return to the foreground when the app was backgrounded while loading a video #13
 - fix(Android): add color space configuration so Vulkan can render HDR highlights when decoding with MediaCodec
 - fix(Android): preserve full-range YUVJ420P frames during software playback to prevent washed-out video in OpenGL ES and Vulkan #106
 - fix(Android) Enable MediaCodec AV1 decoder
-- fix(iOS): restore audio on return to the foreground when the app was backgrounded while loading a video #13
 
 ## tag 1.1.3
 
