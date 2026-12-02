@@ -992,9 +992,12 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
                                const uint8_t *v, int v_stride,
                                int w, int h, int bpp)
 {
-    VkDeviceSize y_size = (VkDeviceSize)y_stride * h;
-    VkDeviceSize u_size = (VkDeviceSize)u_stride * ((h + 1) / 2);
-    VkDeviceSize v_size = (VkDeviceSize)v_stride * ((h + 1) / 2);
+    /* AVFrame 的源步长可以为负，staging buffer 的行始终正向排列。 */
+    int y_pitch = abs(y_stride), u_pitch = abs(u_stride), v_pitch = abs(v_stride);
+    int chroma_h = (h + 1) / 2;
+    VkDeviceSize y_size = (VkDeviceSize)y_pitch * h;
+    VkDeviceSize u_size = (VkDeviceSize)u_pitch * chroma_h;
+    VkDeviceSize v_size = (VkDeviceSize)v_pitch * chroma_h;
     VkDeviceSize total = y_size + u_size + v_size;
 
     if (r->staging_buffer == VK_NULL_HANDLE || r->staging_size < total) {
@@ -1012,14 +1015,10 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
     void *data;
     vkMapMemory(r->device, r->staging_mem, 0, total, 0, &data);
     uint8_t *dst = (uint8_t *)data;
-    const size_t y_row = (size_t)w * bpp;
-    const size_t c_row = (size_t)((w + 1) / 2) * bpp;
-    for (int row = 0; row < h; row++)
-        memcpy(dst + (VkDeviceSize)row * y_stride, y + (VkDeviceSize)row * y_stride, y_row);
-    for (int row = 0; row < (h + 1) / 2; row++)
-        memcpy(dst + y_size + (VkDeviceSize)row * u_stride, u + (VkDeviceSize)row * u_stride, c_row);
-    for (int row = 0; row < (h + 1) / 2; row++)
-        memcpy(dst + y_size + u_size + (VkDeviceSize)row * v_stride, v + (VkDeviceSize)row * v_stride, c_row);
+    int chroma_row = ((w + 1) / 2) * bpp;
+    av_image_copy_plane(dst, y_pitch, y, y_stride, w * bpp, h);
+    av_image_copy_plane(dst + y_size, u_pitch, u, u_stride, chroma_row, chroma_h);
+    av_image_copy_plane(dst + y_size + u_size, v_pitch, v, v_stride, chroma_row, chroma_h);
     vkUnmapMemory(r->device, r->staging_mem);
 
     /*
@@ -1041,7 +1040,7 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
     VkImageSubresourceLayers sub_y = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
     VkBufferImageCopy copy_y = {
         .bufferOffset = 0,
-        .bufferRowLength = (uint32_t)(y_stride / bpp),
+        .bufferRowLength = (uint32_t)(y_pitch / bpp),
         .bufferImageHeight = 0,
         .imageSubresource = sub_y,
         .imageOffset = {0, 0, 0},
@@ -1051,7 +1050,7 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
     VkImageSubresourceLayers sub_u = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
     VkBufferImageCopy copy_u = {
         .bufferOffset = y_size,
-        .bufferRowLength = (uint32_t)(u_stride / bpp),
+        .bufferRowLength = (uint32_t)(u_pitch / bpp),
         .bufferImageHeight = 0,
         .imageSubresource = sub_u,
         .imageOffset = {0, 0, 0},
@@ -1061,7 +1060,7 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
     VkImageSubresourceLayers sub_v = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
     VkBufferImageCopy copy_v = {
         .bufferOffset = y_size + u_size,
-        .bufferRowLength = (uint32_t)(v_stride / bpp),
+        .bufferRowLength = (uint32_t)(v_pitch / bpp),
         .bufferImageHeight = 0,
         .imageSubresource = sub_v,
         .imageOffset = {0, 0, 0},
@@ -1499,7 +1498,7 @@ int fs_vulkan_renderer_set_surface(FSVulkanRenderer *r, ANativeWindow *window)
     return 0;
 }
 
-/* 非 YUV420P 的帧先转成 YUV420P */
+/* YUVJ420P 与 YUV420P 的平面布局相同，直接上传以保留全范围采样值。 */
 static int ensure_yuv420p(FSVulkanRenderer *r, const AVFrame *frame,
                           const uint8_t **y, int *y_stride,
                           const uint8_t **u, int *u_stride,
@@ -1510,7 +1509,8 @@ static int ensure_yuv420p(FSVulkanRenderer *r, const AVFrame *frame,
     *h = frame->height;
     *is10bit = 0;
 
-    if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUV420P10LE) {
+    if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P ||
+        frame->format == AV_PIX_FMT_YUV420P10LE) {
         *is10bit = (frame->format == AV_PIX_FMT_YUV420P10LE) ? 1 : 0;
         *y = frame->data[0]; *y_stride = frame->linesize[0];
         *u = frame->data[1]; *u_stride = frame->linesize[1];
@@ -3307,7 +3307,8 @@ int fs_vulkan_renderer_display(FSVulkanRenderer *r, const AVFrame *frame,
      */
     r->hdr_content = (frame->colorspace == AVCOL_SPC_BT2020_NCL ||
                       frame->colorspace == AVCOL_SPC_BT2020_CL) ? 1 : 0;
-    r->hdr_full_range = (frame->color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
+    r->hdr_full_range = frame->color_range == AVCOL_RANGE_JPEG ||
+                        (frame->color_range == AVCOL_RANGE_UNSPECIFIED && frame->format == AV_PIX_FMT_YUVJ420P);
     if (frame->color_trc == AVCOL_TRC_SMPTE2084) {
         r->hdr_transfer = 1;                 /* PQ */
     } else if (frame->color_trc == AVCOL_TRC_ARIB_STD_B67) {
