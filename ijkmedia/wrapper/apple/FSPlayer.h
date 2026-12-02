@@ -192,13 +192,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// 画中画当前是否激活；进入/退出/启动失败都会发
 /// FSPlayerPictureInPictureStateDidChangeNotification。
 @property (nonatomic, readonly) BOOL isPictureInPictureActive;
-/// 进入画中画；返回 NO 表示当前不支持（系统版本/设备/渲染视图不满足）。
+/// 在主线程请求进入画中画，首次调用会按需准备控制器。返回 YES 表示已受理请求，
+/// 进入或异步启动失败通过 FSPlayerPictureInPictureStateDidChangeNotification 通知。
 - (BOOL)startPictureInPicture;
 /// 退出画中画。
 - (void)stopPictureInPicture;
-/// 底层 AVPictureInPictureController（未准备时返回 nil），
-/// 用于访问 canStartPictureInPictureAutomaticallyFromInline 等系统 API。
-@property (nonatomic, readonly, nullable) id pictureInPictureController;
 /// 系统请求从画中画恢复 App 界面（用户点了画中画窗口的“返回 App”按钮）时回调。
 /// 宿主应在此恢复自己的播放器界面（例如重新 present 播放页），恢复完成后调用
 /// completionHandler(YES)。未设置时 FSPlayer 直接调用 completionHandler(YES)，不做

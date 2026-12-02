@@ -21,7 +21,6 @@
 #import "FSCommon.h"
 #import "FSDemoHistory.h"
 #import <Photos/Photos.h>
-#import <AVKit/AVKit.h>
 
 @interface FSVideoViewController ()<FSVideoRenderingDelegate>
 
@@ -316,10 +315,6 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
         return;
     }
     FSPlayer *player = (FSPlayer *)self.player;
-    NSLog(@"[PiP] supported:%d active:%d possible:%d",
-          player.isPictureInPictureSupported,
-          player.isPictureInPictureActive,
-          [(AVPictureInPictureController *)player.pictureInPictureController isPictureInPicturePossible]);
     if (player.isPictureInPictureActive) {
         [player stopPictureInPicture];
     } else {

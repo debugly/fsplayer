@@ -173,6 +173,8 @@ API_AVAILABLE(macos(12.0), ios(15.0))
     BOOL _resumePlaybackAfterPrepare;
 #endif
 #if !TARGET_OS_TV
+    BOOL _allowsAutomaticPictureInPicture;
+    BOOL _pipStartPending;
     AVPictureInPictureController *_pipController;
     AVPictureInPictureControllerContentSource *_pipContentSource;
 #endif
@@ -305,6 +307,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     _shouldAutoplay = YES;
     _canUpdateAccurateSeek = YES;
     _playbackTimeNotifiInterval = options.currentPlaybackTimeNotificationInterval;
+#if !TARGET_OS_TV
+    _allowsAutomaticPictureInPicture = options.allowsAutomaticPictureInPicture;
+#endif
     
     memset(&_asyncStat, 0, sizeof(_asyncStat));
     memset(&_cacheStat, 0, sizeof(_cacheStat));
@@ -604,9 +609,7 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
 
 #if !TARGET_OS_TV
     // 停止播放时同步退出画中画，避免留下一个不再更新的画中画窗口
-    if (self.isPictureInPictureActive || _pipController.isPictureInPictureActive) {
-        [self stopPictureInPicture];
-    }
+    [self stopPictureInPicture];
 #endif
 
     [self setScreenOn:NO];
@@ -1913,12 +1916,6 @@ inline static void fillMetaInternal(NSMutableDictionary *meta, IjkMediaMeta *raw
             [[NSNotificationCenter defaultCenter]
              postNotificationName:FSPlayerFirstVideoFrameRenderedNotification
              object:self];
-#if !TARGET_OS_TV
-            // 收到第一帧渲染时在主线程提前预热创建画中画控制器，避免用户首次点击时尚未就绪
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self preparePictureInPictureController];
-            });
-#endif
             break;
         }
         case FFP_MSG_AUDIO_RENDERING_START: {
@@ -2627,6 +2624,9 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
         _pipContentSource = source;
         _pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
         _pipController.delegate = self;
+#if TARGET_OS_IOS
+        _pipController.canStartPictureInPictureAutomaticallyFromInline = _allowsAutomaticPictureInPicture;
+#endif
         // 进度由播放器维护，画中画窗口不限制用户拖拽方向
         _pipController.requiresLinearPlayback = NO;
         av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture controller prepared\n");
@@ -2638,24 +2638,47 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 
 - (BOOL)startPictureInPicture
 {
-    if (![self preparePictureInPictureController]) {
-        return NO;
-    }
     if (@available(iOS 15.0, macOS 12.0, *)) {
-        if (!_pipController.isPictureInPicturePossible) {
-            av_log(NULL, AV_LOG_WARNING, "FSPlayer: picture in picture is not possible now (window not visible?), start anyway\n");
+        if (!_mediaPlayer || ![self preparePictureInPictureController]) {
+            return NO;
         }
-        // 启动前同步时长/进度/播放状态（内部已调用 invalidatePlaybackState）
-        [self syncPictureInPicturePlaybackState];
-        [_pipController startPictureInPicture];
+        if (_pipStartPending || self.isPictureInPictureActive) {
+            return YES;
+        }
+        // 真机上，新控制器可能已报告 possible，但在创建它的同一轮主队列启动会被忽略。
+        AVPictureInPictureController *controller = _pipController;
+        _pipStartPending = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self->_pipStartPending || controller != self->_pipController) {
+                return;
+            }
+            self->_pipStartPending = NO;
+            if (!self->_mediaPlayer || self.isPictureInPictureActive) {
+                return;
+            }
+            if (!controller.isPictureInPicturePossible) {
+                NSError *error = [NSError errorWithDomain:@"FSPlayer.PictureInPicture" code:1
+                                                 userInfo:@{NSLocalizedDescriptionKey: @"Picture in Picture is currently unavailable"}];
+                [self pictureInPictureStateDidChange:NO error:error];
+                return;
+            }
+            [self syncPictureInPicturePlaybackState];
+            [controller startPictureInPicture];
+        });
         return YES;
-        }
+    }
     return NO;
 }
 
 - (void)stopPictureInPicture
 {
     if (@available(iOS 15.0, macOS 12.0, *)) {
+        if (_pipStartPending) {
+            _pipStartPending = NO;
+            if (!_allowsAutomaticPictureInPicture && !self.isPictureInPictureActive) {
+                [self teardownPictureInPicture];
+            }
+        }
         if (_pipController.isPictureInPictureActive || _pipController.isPictureInPictureSuspended) {
             [_pipController stopPictureInPicture];
         }
@@ -2691,6 +2714,7 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     }
 }
 
+// 保留旧版公开属性的 getter，兼容已经编译的宿主。
 - (id)pictureInPictureController
 {
     return _pipController;
@@ -2703,7 +2727,11 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     if (_pipController.isPictureInPictureActive) {
         [_pipController stopPictureInPicture];
     }
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        _pipController.contentSource = nil;
+    }
     _pipController = nil;
+    _pipContentSource = nil;
 }
 
 - (void)pictureInPictureStateDidChange:(BOOL)active error:(nullable NSError *)error
@@ -2718,6 +2746,10 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
         if (!active && _enteredBackground)
             [self applicationWillResignActive];
 #endif
+    }
+    // 手动会话结束后释放控制器，防止下次退后台时 AVKit 又自动接管播放。
+    if (!active && !_allowsAutomaticPictureInPicture) {
+        [self teardownPictureInPicture];
     }
     NSDictionary *userInfo = error ? @{FSPlayerPictureInPictureErrorUserInfoKey: error} : nil;
     [[NSNotificationCenter defaultCenter] postNotificationName:FSPlayerPictureInPictureStateDidChangeNotification

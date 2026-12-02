@@ -3,6 +3,9 @@
 适用范围：iOS 15+ / macOS 12+。渲染走 `FSMetalView`（`AVSampleBufferDisplayLayer` 作为画中画内容源），
 控制器封装在 `FSPlayer` 里，示例接入见 iOS `FSMoviePlayerViewController`、macOS `MRRootViewController`。
 
+播放器仅在调用 `[player startPictureInPicture]` 时按需创建画中画控制器。首次手动开启前，切到后台不会进入画中画。
+默认情况下，手动会话结束后会释放控制器。若希望 iOS 在同一播放器后续切到后台时可以自动进入画中画，在创建播放器前设置 `options.allowsAutomaticPictureInPicture = YES`，手动会话结束后便会保留控制器。
+
 ### 架构要点
 
 - 画中画内容源用 `AVPictureInPictureControllerContentSource initWithSampleBufferDisplayLayer:playbackDelegate:`，
