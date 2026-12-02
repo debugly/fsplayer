@@ -2,6 +2,7 @@
 
 - fix(Apple): correct video range and HDR10 rendering #5
 - fix(Android): add color space configuration so Vulkan can render HDR highlights when decoding with MediaCodec
+- fix(Android): preserve the full range of YUVJ420P frames to prevent washed-out video in the Vulkan renderer #106
 - fix(Android) Enable MediaCodec AV1 decoder
 - fix(iOS): restore audio on return to the foreground when the app was backgrounded while loading a video #13
 
