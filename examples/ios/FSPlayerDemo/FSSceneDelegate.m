@@ -16,6 +16,7 @@
 
 #import "FSSceneDelegate.h"
 #import "FSDemoMainViewController.h"
+#import "FSDemoSettingsViewController.h"
 
 @implementation FSSceneDelegate
 
@@ -30,8 +31,17 @@
     UIWindowScene *windowScene = (UIWindowScene *)scene;
 
     UIWindow *window = [[UIWindow alloc] initWithWindowScene:windowScene];
-    window.rootViewController =
-        [[UINavigationController alloc] initWithRootViewController:[[FSDemoMainViewController alloc] init]];
+    UINavigationController *home = [[UINavigationController alloc] initWithRootViewController:[FSDemoMainViewController new]];
+    home.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"首页" image:[UIImage systemImageNamed:@"house"]
+                                            selectedImage:[UIImage systemImageNamed:@"house.fill"]];
+    FSDemoSettingsViewController *preferences = [[FSDemoSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    preferences.title = @"设置";
+    UINavigationController *settings = [[UINavigationController alloc] initWithRootViewController:preferences];
+    settings.tabBarItem = [[UITabBarItem alloc] initWithTitle:preferences.title image:[UIImage systemImageNamed:@"gearshape"]
+                                                selectedImage:[UIImage systemImageNamed:@"gearshape.fill"]];
+    UITabBarController *tabs = [UITabBarController new];
+    tabs.viewControllers = @[home, settings];
+    window.rootViewController = tabs;
     [window makeKeyAndVisible];
 
     self.window = window;

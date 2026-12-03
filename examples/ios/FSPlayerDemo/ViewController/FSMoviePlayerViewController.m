@@ -20,12 +20,15 @@
 #import "FSMediaControl.h"
 #import "FSCommon.h"
 #import "FSDemoHistory.h"
+#import "FSDemoPictureInPicture.h"
 #import <Photos/Photos.h>
 
 @interface FSVideoViewController ()<FSVideoRenderingDelegate>
 
 @property(nonatomic,strong) NSURL *temporaryMovieURL;
 #if !TARGET_OS_TV
+@property(nonatomic,strong) FSDemoPictureInPicture *pictureInPicturePreference;
+@property(nonatomic,weak) UIWindow *playbackWindow;
 /// 工具栏上的画中画入口（xib 里的 “PiP” barButtonItem）
 @property(nonatomic,weak) UIBarButtonItem *pipBarButtonItem;
 /// 系统正在从画中画恢复本页（用户点了画中画窗口的“返回 App”）。置位时，
@@ -130,6 +133,9 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
     // [FSPlayer checkIfPlayerVersionMatch:YES major:1 minor:0 micro:0];
 
     FSOptions *options = [FSOptions optionsByDefault];
+#if !TARGET_OS_TV
+    options.pictureInPictureEnabled = YES;
+#endif
     
     BOOL isVideoToolBox = YES;
     if (isVideoToolBox) {
@@ -177,6 +183,7 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
     // 期间收到“画中画已停止”的回调来决定恢复界面还是关闭播放器。
     if ([self.player isKindOfClass:[FSPlayer class]]) {
         FSPlayer *player = (FSPlayer *)self.player;
+        self.pictureInPicturePreference = [[FSDemoPictureInPicture alloc] initWithPlayer:player];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(pictureInPictureStateDidChange:)
                                                      name:FSPlayerPictureInPictureStateDidChangeNotification
@@ -185,13 +192,13 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
         __weak typeof(self) weakSelf = self;
         player.pictureInPictureRestoreUIHandler = ^(void (^completionHandler)(BOOL restored)) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.pipDiscarding) {
+            UIViewController *presenter = strongSelf.playbackWindow.rootViewController;
+            if (!presenter || strongSelf.pipDiscarding) {
                 // 本页正被丢弃（为新播放让路）：不恢复界面，直接告知系统未恢复。
                 completionHandler(NO);
                 return;
             }
             strongSelf.pipRestoring = YES;
-            UIViewController *presenter = [UIApplication sharedApplication].keyWindow.rootViewController;
             while (presenter.presentedViewController) {
                 presenter = presenter.presentedViewController;
             }
@@ -329,6 +336,9 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
     __strong typeof(self) keepSelfAlive __attribute__((unused)) = self;
 
     FSPlayer *player = (FSPlayer *)notification.object;
+    if (!player.isPictureInPictureActive && !FSDemoPictureInPicture.enabledInBackground) {
+        [player destroyPictureInPictureController];
+    }
     NSError *error = notification.userInfo[FSPlayerPictureInPictureErrorUserInfoKey];
     NSLog(@"[PiP] state changed active:%d error:%@", player.isPictureInPictureActive, error);
     self.pipBarButtonItem.title = player.isPictureInPictureActive ? @"PiP On" : @"PiP";
@@ -342,6 +352,7 @@ static FSVideoViewController *sPictureInPictureHoldingController = nil;
         // 进入画中画：先用静态强引用兜住本页，避免 dismiss 后本页（及其 FSPlayer）
         // 被释放导致画中画画面来源消失；再 dismiss 隐藏播放界面（返回列表页）。
         sPictureInPictureHoldingController = self;
+        self.playbackWindow = self.view.window;
         if (self.presentingViewController) {
             [self dismissViewControllerAnimated:YES completion:nil];
         }

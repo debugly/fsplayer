@@ -1020,6 +1020,7 @@ end:
         if (CGRectIsEmpty(self.pictureInPictureDisplayLayer.frame) && !CGRectIsEmpty(self.frame)) {
             self.pictureInPictureDisplayLayer.frame = self.bounds;
         }
+        [self warmPictureInPictureDisplayLayer];
         return YES;
     }
     if (@available(iOS 15.0, macOS 12.0, *)) {
@@ -1058,30 +1059,35 @@ end:
         [self updatePictureInPictureSuperview];
         [self updatePictureInPictureLayerFrame];
         self.pictureInPictureFeedEnabled = YES;
-        // 先喂一帧“当前画面”：AVKit 建 host view 时要靠这一帧拿到视频尺寸算几何，
-        // 内容层完全没画面时它算出的是 NaN，AppKit 校验几何直接崩。
-        [self.renderSnapshotLock lock];
-        FSMetalRenderFrame *lastRenderFrame = self.currentFrame;
-        CVPixelBufferRef lastFrame = lastRenderFrame.videoPicture;
-        int lastW = lastRenderFrame ? lastRenderFrame.w : 0;
-        int lastH = lastRenderFrame ? lastRenderFrame.h : 0;
-        if (lastFrame) {
-            CFRetain(lastFrame);
-        }
-        [self.renderSnapshotLock unlock];
-        if (lastFrame) {
-            [self enqueuePictureInPictureSampleBuffer:lastFrame displayWidth:lastW displayHeight:lastH];
-            CFRelease(lastFrame);
-            // 首帧入队后已有 clean aperture；启动前用实际视频比例确定源层几何。
-            [self updatePictureInPictureLayerFrame];
-        }
-        // 再喂几帧，让内容层进入可渲染状态，画中画启动时才不会黑屏。
-        self.pictureInPictureWarmFrames = 3;
+        [self warmPictureInPictureDisplayLayer];
         ALOGI("FSMetalView: picture in picture content layer prepared, size:%.0fx%.0f\n", self.bounds.size.width, self.bounds.size.height);
         return YES;
     }
     ALOGW("FSMetalView: picture in picture requires iOS 15.0/macOS 12.0 or later\n");
     return NO;
+}
+
+- (void)warmPictureInPictureDisplayLayer
+{
+    // 先喂一帧“当前画面”：AVKit 建 host view 时要靠这一帧拿到视频尺寸算几何，
+    // 内容层完全没画面时它算出的是 NaN，AppKit 校验几何直接崩。
+    [self.renderSnapshotLock lock];
+    FSMetalRenderFrame *lastRenderFrame = self.currentFrame;
+    CVPixelBufferRef lastFrame = lastRenderFrame.videoPicture;
+    int lastW = lastRenderFrame ? lastRenderFrame.w : 0;
+    int lastH = lastRenderFrame ? lastRenderFrame.h : 0;
+    if (lastFrame) {
+        CFRetain(lastFrame);
+    }
+    [self.renderSnapshotLock unlock];
+    if (lastFrame) {
+        [self enqueuePictureInPictureSampleBuffer:lastFrame displayWidth:lastW displayHeight:lastH];
+        CFRelease(lastFrame);
+        // 首帧入队后已有 clean aperture；启动前用实际视频比例确定源层几何。
+        [self updatePictureInPictureLayerFrame];
+    }
+    // 再喂几帧，让内容层进入可渲染状态，画中画启动时才不会黑屏。
+    self.pictureInPictureWarmFrames = 3;
 }
 
 - (nullable CALayer *)pictureInPictureContentLayer

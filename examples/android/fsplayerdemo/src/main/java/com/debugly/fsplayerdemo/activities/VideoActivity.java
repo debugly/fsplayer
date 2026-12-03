@@ -247,9 +247,6 @@ public class VideoActivity extends AppCompatActivity implements TracksFragment.I
             return;
         }
         setupPlaylistSwipe();
-        mVideoView.setOnPreparedListener(mp -> {
-            updatePictureInPictureParams();
-        });
         mVideoView.setOnCompletionListener(mp -> {
             // 播完自动接下一条；已经是最后一条就停在原地。
             if (mPlaylist == null || mPlaylistSwitching)
@@ -393,9 +390,6 @@ public class VideoActivity extends AppCompatActivity implements TracksFragment.I
                 builder.setSourceRectHint(sourceRectHint);
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(mVideoView != null && mVideoView.isPlaying());
-        }
         return builder.build();
     }
 
@@ -420,17 +414,6 @@ public class VideoActivity extends AppCompatActivity implements TracksFragment.I
         }
     }
 
-    /** 更新系统画中画参数（用于播放状态或尺寸变化时同步给系统）。 */
-    private void updatePictureInPictureParams() {
-        if (isPictureInPictureSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                setPictureInPictureParams(buildPictureInPictureParams());
-            } catch (Exception e) {
-                Log.w(TAG, "setPictureInPictureParams failed: " + e.getMessage());
-            }
-        }
-    }
-
     private static long gcd(long a, long b) {
         while (b != 0) {
             long t = b;
@@ -438,15 +421,6 @@ public class VideoActivity extends AppCompatActivity implements TracksFragment.I
             a = t;
         }
         return a;
-    }
-
-    /** 点了 Home/切到别的应用：正在播放就进画中画（Android 8.0+）。 */
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (isPictureInPictureSupported() && mVideoView.isPlaying()) {
-            enterPictureInPicture();
-        }
     }
 
     /** 画中画窗口里收起控制器，退出后再显示；播放本身不受影响。 */

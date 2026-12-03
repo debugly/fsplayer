@@ -38,7 +38,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     
-    self.title = @"Main";
+    self.title = @"首页";
 
     // Lets the swipe screen be opened without tapping through the menu, e.g.
     // xcrun simctl launch <device> <bundle> -FSVerticalSwipe
@@ -234,7 +234,7 @@
     [picker dismissViewControllerAnimated:YES completion:^{
         if (movieURL) {
             FSVideoViewController *player = [[FSVideoViewController alloc] initWithTemporaryMovieURL:movieURL];
-            [self.navigationController pushViewController:player animated:YES];
+            [self presentViewController:player animated:YES completion:nil];
         } else {
             NSString *message = copyError.localizedDescription ?: @"The selected movie is unavailable.";
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could Not Open Movie"

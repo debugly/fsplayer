@@ -66,7 +66,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     // 可用 intent extra "hud"（0/1）起播就显示统计 HUD（默认 0，点画面也能开关）
     // 可用 intent extra "seekAtMs" 指定起播后多少毫秒 seek 到 seekToMs（验证 seek-frame 耗时）
     // 可用 intent extra "seekToMs"（默认 30000）配合 seekAtMs 使用
-    // 画中画：长按画面手动进入；退到后台且正在播放时自动进入（Android 8.0+）
+    // 画中画：长按画面手动进入（Android 8.0+）
     // 可用 intent extra "pip"（1）起播后自动进入画中画，配合 "pipAtMs"（默认 3000）调整延时
     private static final String TEST_URL =
             "https://media.w3.org/2010/05/sintel/trailer.mp4";
@@ -198,7 +198,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                             + " c=" + mPlayer.getColorContrast()
                             + " bg=" + Integer.toHexString(mPlayer.getBackgroundColor()));
                 }
-                updatePictureInPictureParams();
                 if (seekAtMs >= 0) {
                     new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                         @Override
@@ -219,7 +218,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            enterPictureInPicture();
+                            if (hasWindowFocus()) {
+                                enterPictureInPicture();
+                            }
                         }
                     }, mPipAtMs);
                 }
@@ -310,9 +311,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 builder.setSourceRectHint(sourceRectHint);
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(mPlayer != null && mPlayer.isPlaying());
-        }
         return builder.build();
     }
 
@@ -337,17 +335,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    /** 更新系统画中画参数。 */
-    private void updatePictureInPictureParams() {
-        if (isPictureInPictureSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                setPictureInPictureParams(buildPictureInPictureParams());
-            } catch (Exception e) {
-                Log.w(TAG, "setPictureInPictureParams failed: " + e.getMessage());
-            }
-        }
-    }
-
     private static int gcd(int a, int b) {
         while (b != 0) {
             int t = b;
@@ -355,15 +342,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             a = t;
         }
         return a;
-    }
-
-    /** 点了 Home/切到别的应用：正在播放就进画中画（Android 8.0+）。 */
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (isPictureInPictureSupported() && mPlayer != null && mPlayer.isPlaying()) {
-            enterPictureInPicture();
-        }
     }
 
     /** 画中画窗口小，HUD 会挡住画面，进出画中画时收起/恢复。 */

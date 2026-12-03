@@ -68,9 +68,8 @@ NS_ASSUME_NONNULL_BEGIN
 //setup audio session use AVAudioSessionCategoryPlayback, observer and handle interrupt event on iOS platform
 @property(nonatomic) BOOL automaticallySetupAudioSession;
 #if !TARGET_OS_TV
-/// 控制器在首次调用 startPictureInPicture 时创建。默认 NO，手动会话结束后释放控制器。
-/// 创建播放器前设为 YES 可保留该控制器，允许 iOS 在后续切到后台时自动进入画中画。
-@property(nonatomic) BOOL allowsAutomaticPictureInPicture;
+/// 创建播放器前设置。默认 NO，prepare 和 start 均返回 NO。设为 YES 仅开放画中画接口。
+@property(nonatomic) BOOL pictureInPictureEnabled;
 #endif
 //default is 0, when the value is 0, it is not turned on.
 @property(nonatomic) NSTimeInterval currentPlaybackTimeNotificationInterval;

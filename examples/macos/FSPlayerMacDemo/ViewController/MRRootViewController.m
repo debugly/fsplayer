@@ -1555,6 +1555,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     self.seeking = NO;
     
     FSOptions *options = [FSOptions optionsByDefault];
+    options.pictureInPictureEnabled = YES;
     
     //isLive表示是直播还是点播
     if (isLive) {
@@ -2657,6 +2658,10 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 
 - (void)fsPlayerPictureInPictureStateDidChange:(NSNotification *)notification
 {
+    FSPlayer *player = notification.object;
+    if (!player.isPictureInPictureActive) {
+        [player destroyPictureInPictureController];
+    }
     NSLog(@"[PiP] state changed active:%d", self.player.isPictureInPictureActive);
     [self updatePictureInPictureButtonUI];
     if (!self.player.isPictureInPictureActive && self.player) {
