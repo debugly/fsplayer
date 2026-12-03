@@ -121,6 +121,14 @@ After preparation, call `loadThenActiveSubtitle(path)` to load and activate an e
 
 Use `setAudioExtraDelay(seconds)` and `setSubtitleExtraDelay(seconds)` to adjust audio and subtitle timing. Both values are in seconds.
 
+By default, audio is the master clock and video is the fallback. To use the external clock for a video-only RTSP stream, set this option before `prepareAsync()`.
+
+```java
+player.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "external-clock-no-audio", 1);
+```
+
+The option defaults to `0`. With `1`, the player uses the external clock if audio is missing, disabled, or fails to open. Opening an audio track makes audio the master again.
+
 ## Picture controls, backgrounds, and screenshots
 
 ```java

@@ -522,7 +522,7 @@ typedef struct FFPlayer {
     int seek_by_bytes;
     int display_disable;
     int show_status;
-    int av_sync_type;
+    int external_clock_no_audio;
     int64_t start_time;
     int64_t duration;
     int fast;
@@ -688,7 +688,7 @@ inline static void ffp_reset_internal(FFPlayer *ffp)
     ffp->seek_by_bytes          = -1;
     ffp->display_disable        = 0;
     ffp->show_status            = -1;
-    ffp->av_sync_type           = AV_SYNC_AUDIO_MASTER;
+    ffp->external_clock_no_audio = 0;
     ffp->start_time             = AV_NOPTS_VALUE;
     ffp->duration               = AV_NOPTS_VALUE;
     ffp->fast                   = 1;

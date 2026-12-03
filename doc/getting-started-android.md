@@ -121,6 +121,14 @@ player.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "video-renderer", "auto");
 
 通过 `setAudioExtraDelay(seconds)` 和 `setSubtitleExtraDelay(seconds)` 分别调整音频和字幕延迟，单位均为秒。
 
+默认以音频为主时钟，无可用音轨时使用视频时钟。要让纯视频 RTSP 直播使用外部时钟，在 `prepareAsync()` 前设置：
+
+```java
+player.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "external-clock-no-audio", 1);
+```
+
+该选项默认值为 `0`。设为 `1` 后，音轨缺失、禁用或打开失败时使用外部时钟。一旦成功打开音轨，播放器就使用音频时钟。
+
 ## 画面、背景和截图
 
 ```java
