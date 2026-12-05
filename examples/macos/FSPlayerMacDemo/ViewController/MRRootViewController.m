@@ -1476,6 +1476,10 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         if (bookmark) {
             item[@"bookmark"] = bookmark;
         }
+        NSDictionary *meta = self.playlistMeta[urlStr];
+        if (meta.count > 0) {
+            item[@"meta"] = meta;
+        }
         [savedArray addObject:item];
     }
     [MRCocoaBindingUserDefault setSavedPlaylist:savedArray];
@@ -1491,19 +1495,27 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     [self.playList removeAllObjects];
     [self.playlistBookmarks removeAllObjects];
+    [self.playlistMeta removeAllObjects];
     
     for (id item in savedArray) {
         NSString *urlStr = nil;
         NSData *bookmark = nil;
+        NSDictionary *meta = nil;
         if ([item isKindOfClass:[NSDictionary class]]) {
             urlStr = item[@"url"];
             bookmark = item[@"bookmark"];
+            if ([item[@"meta"] isKindOfClass:[NSDictionary class]]) {
+                meta = item[@"meta"];
+            }
         } else if ([item isKindOfClass:[NSString class]]) {
             urlStr = item;
         }
         
         if (urlStr.length > 0) {
             [self.playList addObject:urlStr];
+            if (meta.count > 0) {
+                self.playlistMeta[urlStr] = meta;
+            }
             if (bookmark) {
                 self.playlistBookmarks[urlStr] = bookmark;
                 BOOL isStale = NO;
@@ -1564,7 +1576,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [options setPlayerOptionIntValue:1 forKey:@"infbuf"];
         [options setPlayerOptionIntValue:0 forKey:@"packet-buffering"];
         if (isRtpOrUdp) {
-            // Low-latency fast-start options for RTP/UDP IPTV multicast streams
+            // Low-latency fast-start options for RTP/UDP IPTV multicast streams:
+            // skip avformat_find_stream_info, start decoding on PAT/PMT + first IDR, and open audio asynchronously.
+            [options setPlayerOptionIntValue:1 forKey:@"fast-mpegts-open"];
             [options setFormatOptionValue:@"0" forKey:@"fpsprobesize"];
             [options setFormatOptionValue:@"100000" forKey:@"max_delay"];
             [options setFormatOptionValue:@"1048576" forKey:@"probesize"];
@@ -1916,8 +1930,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         NSString *lowerUrl = [self.playingUrl lowercaseString];
         BOOL isRtpOrUdp = [lowerUrl hasPrefix:@"rtp:"] || [lowerUrl hasPrefix:@"udp:"];
         int code = [notifi.userInfo[@"code"] intValue];
-        // Live RTP/UDP joined mid-GOP returns AVERROR_INVALIDDATA (-1094995529) before first SPS/PPS arrives.
-        if (isRtpOrUdp && code == -1094995529 && CGSizeEqualToSize(self.player.naturalSize, CGSizeZero)) {
+        // Live RTP/UDP joined mid-GOP (even when SPS/PPS was seen during probe and naturalSize is non-zero,
+        // packet_buffer still replays pre-SPS P/B frames first) or UDP packet loss returns AVERROR_INVALIDDATA (-1094995529).
+        if (isRtpOrUdp && code == -1094995529) {
             return;
         }
         if ([self preferHW]) {
@@ -2283,6 +2298,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         [self.subtitles removeAllObjects];
         [self.playList removeAllObjects];
         [self.playlistBookmarks removeAllObjects];
+        [self.playlistMeta removeAllObjects];
     }
     
     NSMutableArray *videos = [NSMutableArray array];
@@ -2320,12 +2336,13 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                 for (NSDictionary *item in items) {
                     NSString *itemURL = item[@"url"];
                     if (!itemURL) continue;
-                    // Resolve relative URLs against the M3U file's directory
-                    if (![itemURL hasPrefix:@"http://"] && ![itemURL hasPrefix:@"https://"] &&
-                        ![itemURL hasPrefix:@"rtmp://"] && ![itemURL hasPrefix:@"rtsp://"] &&
-                        ![itemURL hasPrefix:@"/"]) {
-                        NSString *dir = [[url path] stringByDeletingLastPathComponent];
-                        itemURL = [dir stringByAppendingPathComponent:itemURL];
+                    // Always update metadata (title/logo/group) even if the URL is already in the playlist.
+                    if ([item[@"title"] length] > 0 || [item[@"logo"] length] > 0 || [item[@"group"] length] > 0) {
+                        self.playlistMeta[itemURL] = @{
+                            @"title": item[@"title"] ?: @"",
+                            @"logo": item[@"logo"] ?: @"",
+                            @"group": item[@"group"] ?: @""
+                        };
                     }
                     NSString *existing = [self existingInPlayList:itemURL];
                     if (existing || [videos containsObject:itemURL]) {
@@ -2338,12 +2355,6 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
                     if (bookmark && [itemURL isEqualToString:filePath]) {
                         self.playlistBookmarks[itemURL] = bookmark;
                     }
-                    // Store metadata
-                    self.playlistMeta[itemURL] = @{
-                        @"title": item[@"title"] ?: @"",
-                        @"logo": item[@"logo"] ?: @"",
-                        @"group": item[@"group"] ?: @""
-                    };
                 }
             }
         } else if ([[[url pathExtension] lowercaseString] isEqualToString:@"zlist"]) {

@@ -57,19 +57,34 @@ static NSDictionary<NSString *, NSString *> *MRParseAttributes(NSString *attrStr
     return attrs;
 }
 
-/// Resolve a potentially-relative URL against a base URL.
+/// Resolve a potentially-relative URL against a base URL or local file path.
 static NSString *MRResolveURL(NSString *urlStr, NSString *baseURLString)
 {
-    if (!baseURLString) return urlStr;
+    if (urlStr.length == 0 || baseURLString.length == 0) return urlStr;
     
-    // Already absolute
-    if ([urlStr hasPrefix:@"http://"] || [urlStr hasPrefix:@"https://"] ||
-        [urlStr hasPrefix:@"rtmp://"] || [urlStr hasPrefix:@"rtsp://"] ||
-        [urlStr hasPrefix:@"file://"] || [urlStr hasPrefix:@"/"]) {
+    // Already absolute (leading slash or explicit scheme like http://, rtp://, file://, etc.)
+    if ([urlStr hasPrefix:@"/"]) {
+        return urlStr;
+    }
+    NSRange schemeRange = [urlStr rangeOfString:@"://"];
+    if (schemeRange.location != NSNotFound && schemeRange.location > 0) {
         return urlStr;
     }
     
-    // Relative — resolve against base
+    // Local file path base (e.g. "/path/to/playlist.m3u" or "file:///path/to/playlist.m3u")
+    if ([baseURLString hasPrefix:@"/"]) {
+        NSString *dir = [baseURLString stringByDeletingLastPathComponent];
+        return [dir stringByAppendingPathComponent:urlStr];
+    }
+    if ([baseURLString hasPrefix:@"file://"]) {
+        NSString *basePath = [[NSURL URLWithString:baseURLString] path];
+        if (basePath.length > 0) {
+            NSString *dir = [basePath stringByDeletingLastPathComponent];
+            return [dir stringByAppendingPathComponent:urlStr];
+        }
+    }
+    
+    // Remote URL base
     NSURL *baseURL = [NSURL URLWithString:baseURLString];
     if (!baseURL) return urlStr;
     
@@ -169,11 +184,16 @@ static NSString *MRParseTitle(NSString *extinfLine)
                 
                 NSDictionary *attrs = MRParseAttributes(attrString);
                 
-                // Priority: tvg-name > display name after comma
+                // Priority: display name after comma > tvg-name
                 NSString *tvgName = attrs[@"tvg-name"];
                 NSString *displayTitle = MRParseTitle(line);
-                
-                currentTitle = (tvgName.length > 0) ? tvgName : displayTitle;
+                if (displayTitle.length > 0 && ![displayTitle isEqualToString:@"Unknown"]) {
+                    currentTitle = displayTitle;
+                } else if (tvgName.length > 0) {
+                    currentTitle = tvgName;
+                } else {
+                    currentTitle = displayTitle;
+                }
                 currentLogo = attrs[@"tvg-logo"];
                 currentGroup = attrs[@"group-title"];
             }
@@ -182,9 +202,10 @@ static NSString *MRParseTitle(NSString *extinfLine)
         }
         
         // URL line (non-comment, non-empty)
+        NSString *resolvedURL = MRResolveURL(line, sourceURL);
         NSMutableDictionary *item = [NSMutableDictionary dictionary];
-        item[@"url"] = line;
-        item[@"title"] = currentTitle ?: [line lastPathComponent] ?: line;
+        item[@"url"] = resolvedURL;
+        item[@"title"] = currentTitle ?: [resolvedURL lastPathComponent] ?: resolvedURL;
         if (currentLogo) item[@"logo"] = currentLogo;
         if (currentGroup) item[@"group"] = currentGroup;
         [items addObject:item];
@@ -231,8 +252,7 @@ static NSString *MRParseTitle(NSString *extinfLine)
             return;
         }
         
-        NSArray<NSDictionary *> *items = [self parseRelativeURLsInItems:[self parseM3UContent:content sourceURL:urlString]
-                                                             baseURL:urlString];
+        NSArray<NSDictionary *> *items = [self parseM3UContent:content sourceURL:urlString];
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(items, nil);
         });
@@ -279,28 +299,13 @@ static NSString *MRParseTitle(NSString *extinfLine)
                     return;
                 }
                 
-                NSArray<NSDictionary *> *items = [self parseRelativeURLsInItems:[self parseM3UContent:content sourceURL:urlString]
-                                                                       baseURL:urlString];
+                NSArray<NSDictionary *> *items = [self parseM3UContent:content sourceURL:urlString];
                 dispatch_async(dispatch_get_main_queue(), ^{
                     completion(items, nil);
                 });
             }];
         [task resume];
     }
-}
-
-/// Resolve relative URLs in parsed items against the playlist's base URL.
-+ (NSArray<NSDictionary *> *)parseRelativeURLsInItems:(NSArray<NSDictionary *> *)items
-                                              baseURL:(NSString *)baseURL
-{
-    NSMutableArray *resolved = [NSMutableArray arrayWithCapacity:items.count];
-    for (NSDictionary *item in items) {
-        NSMutableDictionary *mut = [item mutableCopy];
-        NSString *urlStr = item[@"url"];
-        mut[@"url"] = MRResolveURL(urlStr, baseURL);
-        [resolved addObject:[mut copy]];
-    }
-    return resolved;
 }
 
 @end
