@@ -1557,15 +1557,28 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     FSOptions *options = [FSOptions optionsByDefault];
     options.pictureInPictureEnabled = YES;
     
+    BOOL isRtpOrUdp = [[urlStr lowercaseString] hasPrefix:@"rtp:"] || [[urlStr lowercaseString] hasPrefix:@"udp:"];
     //isLive表示是直播还是点播
     if (isLive) {
         // Param for living
         [options setPlayerOptionIntValue:1 forKey:@"infbuf"];
         [options setPlayerOptionIntValue:0 forKey:@"packet-buffering"];
-        //[options setFormatOptionValue:@"1000000" forKey:@"probesize"];
-        [options setFormatOptionValue:@"600000" forKey:@"analyzeduration"];
-        //issue https://github.com/debugly/fsplayer/issues/91
-        [options setFormatOptionValue:@"5000000" forKey:@"rw_timeout"];
+        if (isRtpOrUdp) {
+            // Low-latency fast-start options for RTP/UDP IPTV multicast streams
+            [options setFormatOptionValue:@"0" forKey:@"fpsprobesize"];
+            [options setFormatOptionValue:@"100000" forKey:@"max_delay"];
+            [options setFormatOptionValue:@"1048576" forKey:@"probesize"];
+            [options setFormatOptionValue:@"500000" forKey:@"analyzeduration"];
+            [options setFormatOptionValue:@"2097152" forKey:@"buffer_size"];
+            if (!hwaccel) {
+                [options setCodecOptionValue:@"slice" forKey:@"thread_type"];
+            }
+        } else {
+            //[options setFormatOptionValue:@"1000000" forKey:@"probesize"];
+            [options setFormatOptionValue:@"600000" forKey:@"analyzeduration"];
+            //issue https://github.com/debugly/fsplayer/issues/91
+            [options setFormatOptionValue:@"5000000" forKey:@"rw_timeout"];
+        }
     } else {
         // Param for playback
         [options setPlayerOptionIntValue:0 forKey:@"infbuf"];
@@ -1576,7 +1589,7 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     
     //视频帧处理不过来的时候丢弃一些帧达到同步的效果
     [options setPlayerOptionIntValue:1 forKey:@"framedrop"];
-    [options setPlayerOptionIntValue:6      forKey:@"video-pictq-size"];
+    [options setPlayerOptionIntValue:isLive ? 3 : 6 forKey:@"video-pictq-size"];
     //    [options setPlayerOptionIntValue:50000      forKey:@"min-frames"];
     [options setPlayerOptionIntValue:119     forKey:@"max-fps"];
     [options setPlayerOptionIntValue:self.loop?0:1      forKey:@"loop"];
@@ -1900,6 +1913,13 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
 - (void)fsPlayerVideoDecoderFatal:(NSNotification *)notifi
 {
     if (self.player == notifi.object) {
+        NSString *lowerUrl = [self.playingUrl lowercaseString];
+        BOOL isRtpOrUdp = [lowerUrl hasPrefix:@"rtp:"] || [lowerUrl hasPrefix:@"udp:"];
+        int code = [notifi.userInfo[@"code"] intValue];
+        // Live RTP/UDP joined mid-GOP returns AVERROR_INVALIDDATA (-1094995529) before first SPS/PPS arrives.
+        if (isRtpOrUdp && code == -1094995529 && CGSizeEqualToSize(self.player.naturalSize, CGSizeZero)) {
+            return;
+        }
         if ([self preferHW]) {
             [MRCocoaBindingUserDefault setValue:@(NO) forKey:@"use_hw"];
             NSLog(@"decoder fatal:%@;close videotoolbox hwaccel and fall back to software decoder.", notifi.userInfo);
@@ -2172,7 +2192,8 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
         return;
     }
     [self destroyPlayer];
-    BOOL isLive = [self.playlistMeta[urlStr][@"isLive"] boolValue];
+    NSString *lowerUrl = [urlStr lowercaseString];
+    BOOL isLive = [lowerUrl hasPrefix:@"rtmp"] || [lowerUrl hasPrefix:@"rtsp"] || [lowerUrl hasPrefix:@"rtp:"] || [lowerUrl hasPrefix:@"udp:"];
     [self perpareFSPlayer:urlStr hwaccel:[self preferHW] isLive:isLive];
     // Use metadata title if available, otherwise fall back to lastPathComponent
     NSString *metaTitle = self.playlistMeta[urlStr][@"title"];
@@ -3160,7 +3181,9 @@ typedef NS_ENUM(NSInteger, MRSidebarType) {
     [[MRCocoaBindingUserDefault sharedDefault] onChange:^(id _Nonnull v, BOOL * _Nonnull r) {
         __strongSelf__
         BOOL use_hw = [v boolValue];
-        if (self.player) {
+        NSString *lowerUrl = [self.playingUrl lowercaseString];
+        BOOL isRtpOrUdp = [lowerUrl hasPrefix:@"rtp:"] || [lowerUrl hasPrefix:@"udp:"];
+        if (self.player && !isRtpOrUdp) {
             [self.player switchVideoDecoder:use_hw];
         } else {
             [self retry];
