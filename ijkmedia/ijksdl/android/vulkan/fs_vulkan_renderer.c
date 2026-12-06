@@ -95,7 +95,9 @@ struct FSVulkanRenderer {
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;
     VkFormat swapchain_format;
-    VkExtent2D swapchain_extent;
+    VkExtent2D swapchain_extent;       /* 交换链图像实际尺寸（90°/270° 预旋转时与逻辑尺寸交换） */
+    VkExtent2D logical_extent;         /* 逻辑窗口尺寸（用户视角宽高，用于缩放/宽高比/SCREEN 快照） */
+    VkSurfaceTransformFlagBitsKHR pre_transform; /* 交换链创建时的 preTransform */
     uint32_t image_count;
     VkImage *swapchain_images;
     VkImageView *swapchain_views;
@@ -550,6 +552,79 @@ static VkResult create_image_view(FSVulkanRenderer *r, VkImage image, VkFormat f
     return vkCreateImageView(r->device, &vi, NULL, view);
 }
 
+static int pre_transform_swaps_axes(VkSurfaceTransformFlagBitsKHR t)
+{
+    return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+           t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+}
+
+static VkSurfaceTransformFlagBitsKHR select_pre_transform(const VkSurfaceCapabilitiesKHR *caps)
+{
+    VkSurfaceTransformFlagBitsKHR cur = caps->currentTransform;
+    if ((cur == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
+         cur == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+         cur == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
+         cur == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) &&
+        (caps->supportedTransforms & cur)) {
+        return cur;
+    }
+    if (caps->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+        return VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    return cur;
+}
+
+static uint32_t clamp_u32(uint32_t v, uint32_t lo, uint32_t hi)
+{
+    if (hi > 0 && v > hi)
+        v = hi;
+    if (v < lo)
+        v = lo;
+    return v;
+}
+
+/*
+ * 根据 preTransform 返回 2x2 预旋转矩阵（列主序：{m00, m10, m01, m11}），
+ * 把逻辑视角的 Vulkan NDC（Y 向下）旋转到交换链物理缓冲区坐标系：
+ *   IDENTITY   -> ( x,  y)
+ *   ROTATE_90  -> (-y,  x)  (顺时针 90°)
+ *   ROTATE_180 -> (-x, -y)
+ *   ROTATE_270 -> ( y, -x)  (顺时针 270°)
+ */
+static void get_pre_transform_mat2(VkSurfaceTransformFlagBitsKHR t, float out[4])
+{
+    switch (t) {
+    case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+        out[0] =  0.0f; out[1] =  1.0f;
+        out[2] = -1.0f; out[3] =  0.0f;
+        break;
+    case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+        out[0] = -1.0f; out[1] =  0.0f;
+        out[2] =  0.0f; out[3] = -1.0f;
+        break;
+    case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+        out[0] =  0.0f; out[1] = -1.0f;
+        out[2] =  1.0f; out[3] =  0.0f;
+        break;
+    default:
+        out[0] =  1.0f; out[1] =  0.0f;
+        out[2] =  0.0f; out[3] =  1.0f;
+        break;
+    }
+}
+
+/* 列主序 2x2 矩阵左乘：out = P * m */
+static void apply_pre_transform_mat2(VkSurfaceTransformFlagBitsKHR t,
+                                     const float m[4], float out[4])
+{
+    float p[4];
+    float m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    get_pre_transform_mat2(t, p);
+    out[0] = p[0] * m0 + p[2] * m1;
+    out[1] = p[1] * m0 + p[3] * m1;
+    out[2] = p[0] * m2 + p[2] * m3;
+    out[3] = p[1] * m2 + p[3] * m3;
+}
+
 static VkResult create_surface_swapchain(FSVulkanRenderer *r)
 {
     /* 创建 Android surface */
@@ -562,7 +637,8 @@ static VkResult create_surface_swapchain(FSVulkanRenderer *r)
 
     /* 查询 surface 能力 */
     VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r->physical_device, r->surface, &caps);
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r->physical_device, r->surface, &caps) != VK_SUCCESS)
+        return VK_ERROR_INITIALIZATION_FAILED;
 
     uint32_t fmt_count = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(r->physical_device, r->surface, &fmt_count, NULL);
@@ -596,11 +672,31 @@ static VkResult create_surface_swapchain(FSVulkanRenderer *r)
     free(formats);
     r->swapchain_format = chosen.format;
 
-    VkExtent2D extent = caps.currentExtent;
-    if (extent.width == UINT32_MAX) {
-        extent.width = 1280;
-        extent.height = 720;
+    VkSurfaceTransformFlagBitsKHR pre_transform = select_pre_transform(&caps);
+    VkExtent2D logical_extent = caps.currentExtent;
+    if (logical_extent.width == UINT32_MAX || logical_extent.height == UINT32_MAX) {
+        int ww = r->window ? ANativeWindow_getWidth(r->window) : 0;
+        int wh = r->window ? ANativeWindow_getHeight(r->window) : 0;
+        logical_extent.width  = ww > 0 ? (uint32_t)ww : 1280;
+        logical_extent.height = wh > 0 ? (uint32_t)wh : 720;
     }
+
+    /*
+     * 完整预旋转（pre-rotation）：当 preTransform 为 90°/270° 时，交换链缓冲区
+     * 处于物理面板方向，其 imageExtent 必须与逻辑窗口尺寸交换宽高，避免 SurfaceFlinger
+     * 按错误比例缩放并省去合成器二次旋转开销。
+     */
+    VkExtent2D extent = logical_extent;
+    if (pre_transform_swaps_axes(pre_transform)) {
+        uint32_t tmp = extent.width;
+        extent.width = extent.height;
+        extent.height = tmp;
+    }
+    extent.width  = clamp_u32(extent.width,  caps.minImageExtent.width,  caps.maxImageExtent.width);
+    extent.height = clamp_u32(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+
+    r->pre_transform = pre_transform;
+    r->logical_extent = logical_extent;
     r->swapchain_extent = extent;
 
     uint32_t image_count = caps.minImageCount + 1;
@@ -618,7 +714,7 @@ static VkResult create_surface_swapchain(FSVulkanRenderer *r)
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        .preTransform = caps.currentTransform,
+        .preTransform = pre_transform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
         .presentMode = VK_PRESENT_MODE_FIFO_KHR,
         .clipped = VK_TRUE,
@@ -1448,6 +1544,7 @@ FSVulkanRenderer *fs_vulkan_renderer_create(void)
     r->hdr_display = 0;
     r->allow_hdr_display = 1;   /* iOS 的默认值是 YES */
     r->display_hdr_support = 0; /* swapchain 是 8bit UNORM，直接输出 HDR 需要 10bit/浮点交换链 */
+    r->pre_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     r->bg_result_slot = -1;
     r->scaling_mode = FS_SCALING_MODE_ASPECT_FIT;
     r->x_rotate_degrees = 0.0f;
@@ -1494,7 +1591,10 @@ int fs_vulkan_renderer_set_surface(FSVulkanRenderer *r, ANativeWindow *window)
         ALOGW("FSVulkanRenderer: subtitle disabled (pipeline create failed)\n");
 
     r->surface_ready = 1;
-    ALOGI("FSVulkanRenderer: surface ready, %ux%u\n", r->swapchain_extent.width, r->swapchain_extent.height);
+    ALOGI("FSVulkanRenderer: surface ready, %ux%u (logical %ux%u, preTransform=0x%x)\n",
+          r->swapchain_extent.width, r->swapchain_extent.height,
+          r->logical_extent.width, r->logical_extent.height,
+          (unsigned)r->pre_transform);
     return 0;
 }
 
@@ -1553,7 +1653,7 @@ static int ensure_yuv420p(FSVulkanRenderer *r, const AVFrame *frame,
 
 /* 背景模糊 + 合成（实现在文件后面，主 pass / 快照 pass 都要用） */
 static void background_prepare(FSVulkanRenderer *r);
-static void draw_background(FSVulkanRenderer *r);
+static void draw_background(FSVulkanRenderer *r, int apply_pre_transform);
 
 /* ------------------------------------------------------------------------- */
 /* 快照：把当前帧离屏重画一次并回读成 RGBA                                        */
@@ -1660,8 +1760,8 @@ static void record_snapshot_pass(FSVulkanRenderer *r)
 
     switch (type) {
     case FS_SNAPSHOT_TYPE_SCREEN:
-        w = (int)r->swapchain_extent.width;
-        h = (int)r->swapchain_extent.height;
+        w = (int)r->logical_extent.width;
+        h = (int)r->logical_extent.height;
         with_sub = 1;
         use_display_transform = 1;   /* 屏幕上怎么显示就怎么截 */
         break;
@@ -1731,7 +1831,7 @@ static void record_snapshot_pass(FSVulkanRenderer *r)
 
     /* 屏幕所见类型要连模糊背景一起截（iOS 的 _snapshotScreen 也是这样） */
     if (use_display_transform && r->bg_ready && r->scaling_mode == FS_SCALING_MODE_ASPECT_FIT)
-        draw_background(r);
+        draw_background(r, 0);
 
     vkCmdBindPipeline(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r->last_pipeline);
     vkCmdBindDescriptorSets(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -2040,16 +2140,26 @@ static VkResult create_bg_pass(FSVulkanRenderer *r)
             return res;
     }
 
-    /* 合成管线：blur.vert + sub.frag（就是采样一张纹理铺满），画进主 render pass */
+    /* 合成管线：sub.vert + sub.frag，画进主 render pass 或快照 pass，
+       通过顶点 push constant 施加 swapchain preTransform 预旋转。 */
     {
-        VkShaderModule vs = create_shader_module(r, blur_vert_spv, blur_vert_spv_len);
+        VkShaderModule vs = create_shader_module(r, sub_vert_spv, sub_vert_spv_len);
         VkShaderModule fs = create_shader_module(r, sub_frag_spv, sub_frag_spv_len);
-        if (!vs || !fs)
+        if (!vs || !fs) {
+            if (vs) vkDestroyShaderModule(r->device, vs, NULL);
+            if (fs) vkDestroyShaderModule(r->device, fs, NULL);
             return VK_ERROR_INITIALIZATION_FAILED;
+        }
 
+        VkPushConstantRange pcr = {
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+            .offset = 0,
+            .size = sizeof(float) * 12,
+        };
         VkPipelineLayoutCreateInfo pli = {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .setLayoutCount = 1, .pSetLayouts = &r->bg_desc_layout,
+            .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr,
         };
         VkResult res = vkCreatePipelineLayout(r->device, &pli, NULL, &r->bg_draw_layout);
         if (res != VK_SUCCESS) {
@@ -2363,16 +2473,26 @@ static void background_prepare(FSVulkanRenderer *r)
 }
 
 /* 铺满整个显示区，画在视频下面（只在 AspectFit 或没有视频帧时用） */
-static void draw_background(FSVulkanRenderer *r)
+static void draw_background(FSVulkanRenderer *r, int apply_pre_transform)
 {
     if (!r->bg_ready || !r->bg_draw_pipeline || r->bg_result_slot < 0)
         return;
+
+    float pc[12] = {
+        -1.0f, -1.0f, 1.0f, 1.0f,
+         1.0f,  0.0f, 0.0f, 1.0f,
+         1.0f,  0.0f, 0.0f, 1.0f,
+    };
+    if (apply_pre_transform)
+        get_pre_transform_mat2(r->pre_transform, pc + 8);
 
     vkCmdBindPipeline(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r->bg_draw_pipeline);
     vkCmdBindDescriptorSets(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             r->bg_draw_layout, 0, 1, &r->bg_desc_set[r->bg_result_slot], 0, NULL);
     VkDeviceSize off = 0;
     vkCmdBindVertexBuffers(r->command_buffer, 0, 1, &r->bg_quad_buffer, &off);
+    vkCmdPushConstants(r->command_buffer, r->bg_draw_layout, VK_SHADER_STAGE_VERTEX_BIT,
+                       0, sizeof(pc), pc);
     vkCmdDraw(r->command_buffer, 6, 1, 0, 0);
 }
 
@@ -2594,7 +2714,7 @@ static int draw_and_present(FSVulkanRenderer *r, VkPipeline pipeline,
      * （和 iOS FSMetalView 的判断一致）。
      */
     if (r->bg_ready && (pipeline == VK_NULL_HANDLE || r->scaling_mode == FS_SCALING_MODE_ASPECT_FIT))
-        draw_background(r);
+        draw_background(r, 1);
 
     /* 记住这一帧用的管线，快照要把同样的内容再画一次 */
     if (pipeline != VK_NULL_HANDLE) {
@@ -2603,11 +2723,12 @@ static int draw_and_present(FSVulkanRenderer *r, VkPipeline pipeline,
         r->last_desc_set = desc_set;
     }
 
-    /* 视频与字幕共用同一套变换：rect + uvmat + posmat（缩放/letterbox/三轴旋转） */
+    /* 视频与字幕共用同一套变换：先按逻辑屏幕做缩放/letterbox/三轴旋转，
+       再左乘 swapchain preTransform 预旋转矩阵，映射到物理缓冲区方向。 */
     float pc[12];
     memcpy(pc,     r->video_rect,   sizeof(r->video_rect));
     memcpy(pc + 4, r->video_uvmat,  sizeof(r->video_uvmat));
-    memcpy(pc + 8, r->video_posmat, sizeof(r->video_posmat));
+    apply_pre_transform_mat2(r->pre_transform, r->video_posmat, pc + 8);
 
     /* 片元侧的色彩调整（亮度/饱和度/对比度/开关），和 iOS 的 rgb_adjust 同参 */
     /* 片元侧：色彩调整 + HDR 参数（hdrContent, hdrDisplay, transferFunc, bits）*/
@@ -2991,19 +3112,33 @@ static void destroy_surface_swapchain(FSVulkanRenderer *r)
     r->image_count = 0;
 }
 
-/* Android surface（window）的当前尺寸是否已经和交换链不再一致 */
+/* Android surface（window）的当前尺寸或旋转方向是否已经和交换链不再一致 */
 static int swapchain_needs_rebuild(FSVulkanRenderer *r)
 {
     if (r->swapchain_dirty)
         return 1;
     if (!r->window)
         return 0;
+    if (r->surface) {
+        VkSurfaceCapabilitiesKHR caps;
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r->physical_device, r->surface, &caps) != VK_SUCCESS)
+            return 1;
+        if (select_pre_transform(&caps) != r->pre_transform)
+            return 1;
+        if (caps.currentExtent.width != UINT32_MAX &&
+            caps.currentExtent.height != UINT32_MAX) {
+            if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
+                return 0;
+            return caps.currentExtent.width != r->logical_extent.width ||
+                   caps.currentExtent.height != r->logical_extent.height;
+        }
+    }
     int w = ANativeWindow_getWidth(r->window);
     int h = ANativeWindow_getHeight(r->window);
     if (w <= 0 || h <= 0)
         return 0;
-    return (uint32_t)w != r->swapchain_extent.width ||
-           (uint32_t)h != r->swapchain_extent.height;
+    return (uint32_t)w != r->logical_extent.width ||
+           (uint32_t)h != r->logical_extent.height;
 }
 
 /*
@@ -3051,8 +3186,10 @@ static int rebuild_swapchain(FSVulkanRenderer *r)
         return -1;
     }
 
-    ALOGI("FSVulkanRenderer: swapchain recreated, %ux%u\n",
-          r->swapchain_extent.width, r->swapchain_extent.height);
+    ALOGI("FSVulkanRenderer: swapchain recreated, %ux%u (logical %ux%u, preTransform=0x%x)\n",
+          r->swapchain_extent.width, r->swapchain_extent.height,
+          r->logical_extent.width, r->logical_extent.height,
+          (unsigned)r->pre_transform);
     return 0;
 }
 
@@ -3159,8 +3296,8 @@ static void compute_video_transform(FSVulkanRenderer *r, int frame_w, int frame_
     float uvmat[4] = { 1.0f, 0.0f, 0.0f, 1.0f };   /* 恒为单位阵：旋转改由 posmat 执行 */
     float posmat[4] = { 1.0f, 0.0f, 0.0f, 1.0f };  /* 单位阵 */
 
-    int drawable_w = (int)r->swapchain_extent.width;
-    int drawable_h = (int)r->swapchain_extent.height;
+    int drawable_w = (int)r->logical_extent.width;
+    int drawable_h = (int)r->logical_extent.height;
 
     r->video_w = frame_w;
     r->video_h = frame_h;
