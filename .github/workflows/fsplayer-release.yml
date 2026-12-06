@@ -234,6 +234,49 @@ jobs:
         gh release create "$TAG" --target "$GITHUB_REF_NAME" \
           --title "FSPlayer ${TAG}" --notes-file release-notes.md "${ASSETS[@]}"
 
+    # 正式版发布成功后，清理本仓库所有含 -beta- 的 GitHub Release 和 Git Tag
+    # （包括没有对应 Release 的孤立 beta tag）。先删 Release 再删远程 Tag，
+    # 避免残留 untagged draft；仅清理当前仓库，不动 fsplayer-spm。
+    - name: Cleanup Beta Releases and Tags
+      if: ${{ !inputs.beta }}
+      run: |
+        set -euo pipefail
+        set -a; source release-constants.env; set +a
+
+        if [[ "$TAG" == *-beta-* ]]; then
+          echo "::warning::当前发布 tag (${TAG}) 含 -beta-，跳过 beta 清理"
+          exit 0
+        fi
+
+        beta_releases=$(
+          gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' \
+            --jq '.[] | select((.tag_name // "") | contains("-beta-")) | "\(.id)\t\(.tag_name)"'
+        )
+        deleted_releases=0
+        while IFS=$'\t' read -r release_id release_tag; do
+          [[ -n "$release_id" ]] || continue
+          echo "Deleting beta release: ${release_tag} (id=${release_id})"
+          gh api -X DELETE "repos/{owner}/{repo}/releases/${release_id}"
+          deleted_releases=$((deleted_releases + 1))
+        done <<< "$beta_releases"
+
+        beta_tag_refs=$(git ls-remote --tags --refs origin 'refs/tags/*-beta-*')
+        refspecs=()
+        tags=()
+        while IFS=$'\t' read -r _ ref; do
+          [[ -n "$ref" ]] || continue
+          tag="${ref#refs/tags/}"
+          tags+=("$tag")
+          refspecs+=(":refs/tags/${tag}")
+        done <<< "$beta_tag_refs"
+
+        if (( ${#refspecs[@]} > 0 )); then
+          echo "Deleting ${#tags[@]} beta tag(s): ${tags[*]}"
+          git push origin "${refspecs[@]}"
+        fi
+
+        echo "::notice::已清理 ${deleted_releases} 个 beta release、${#tags[@]} 个 beta tag"
+
     # 跨仓库 dispatch 必须用 PAT / GitHub App token：内建的 github.token 只在
     # 触发它的仓库里有权限，dispatch fsplayer-spm 一律 403
     # （Resource not accessible by integration）。给本 workflow 加
