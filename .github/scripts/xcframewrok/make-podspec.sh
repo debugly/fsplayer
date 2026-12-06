@@ -35,10 +35,27 @@ cd "$THIS_DIR"
 for plat in "" "-iOS" "-macOS" "-tvOS"; do
     template="template${plat}.spec.json"
     fn="FSPlayer${plat}.spec.json"
-    if [[ -f "$template" ]]; then
-        cat "$template" \
-            | sed "s/__VERSION__/${version}/" \
-            > "$OUT_DIR/${fn}"
-        echo "Generated $OUT_DIR/${fn} (version: ${version})"
+    if [[ ! -f "$template" ]]; then
+        echo "Missing template: $THIS_DIR/$template" >&2
+        exit 1
     fi
+    sed "s/__VERSION__/${version}/g" "$template" > "$OUT_DIR/${fn}"
+    python3 - "$OUT_DIR/${fn}" "$version" "$plat" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+spec_path, version, plat = sys.argv[1], sys.argv[2], sys.argv[3]
+spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+
+if spec.get("name") != "FSPlayer":
+    raise SystemExit(f"{spec_path}: expected name 'FSPlayer', got {spec.get('name')!r}")
+if spec.get("version") != version:
+    raise SystemExit(f"{spec_path}: expected version {version!r}, got {spec.get('version')!r}")
+expected_url = f"https://github.com/debugly/fsplayer/releases/download/{version}/FSPlayer{plat}.zip"
+actual_url = spec.get("source", {}).get("http")
+if actual_url != expected_url:
+    raise SystemExit(f"{spec_path}: expected source.http {expected_url!r}, got {actual_url!r}")
+PY
+    echo "Generated $OUT_DIR/${fn} (version: ${version})"
 done
