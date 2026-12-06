@@ -46,7 +46,7 @@ open ./examples/tvos/FSPlayerTVDemo.xcworkspace
 (cd ijkmedia/wrapper/android && ./gradlew :fsplayer:assembleRelease)
 
 # 打包 Android 端配套App
-(cd examples/android && ./gradlew :aura:assembleDebug)
+(cd examples/android && ./gradlew :fsplayerdemo:assembleDebug)
 ```
 
 ## 分支与提交规范

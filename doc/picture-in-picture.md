@@ -3,6 +3,23 @@
 适用范围：iOS 15+ / macOS 12+。渲染走 `FSMetalView`（`AVSampleBufferDisplayLayer` 作为画中画内容源），
 控制器封装在 `FSPlayer` 里，示例接入见 iOS `FSMoviePlayerViewController`、macOS `MRRootViewController`。
 
+### 业务接入
+
+创建播放器前设置 `options.pictureInPictureEnabled = YES` 以使用画中画。默认值为 `NO`，此时准备和启动均返回 `NO`。`isPictureInPictureSupported` 单独报告系统、设备和渲染视图的支持情况。
+
+开启选项后，正常播放和首帧渲染都不会创建控制器。以下方法在主线程调用。
+
+| 业务操作 | FSPlayer 调用 | 行为 |
+| --- | --- | --- |
+| 用户点击画中画按钮 | `[player startPictureInPicture]` | 按需创建控制器并请求打开小窗 |
+| 退出小窗 | `[player stopPictureInPicture]` | 退出后保留控制器 |
+| 打开后台画中画开关 | `[player preparePictureInPictureController]` | 预热内容源并创建控制器，当前继续在页面内播放。之后首次退后台即可由 iOS 自动进入画中画 |
+| 关闭后台画中画开关 | `[player destroyPictureInPictureController]` | 取消待启动请求，释放控制器。如果小窗已打开，会先退出 |
+
+如果后台开关在起播前就已打开，可在 `FSPlayerFirstVideoFrameRenderedNotification` 中调用 `preparePictureInPictureController`。自动进入还取决于 iOS 的画中画设置及后台播放配置。
+
+手动会话结束时，在 `FSPlayerPictureInPictureStateDidChangeNotification` 中检查 `player.isPictureInPictureActive`。若已退出且业务的后台开关关闭，调用 `destroyPictureInPictureController`。若后台开关开启，保留控制器即可。销毁后仍可再次手动启动或准备。
+
 ### 架构要点
 
 - 画中画内容源用 `AVPictureInPictureControllerContentSource initWithSampleBufferDisplayLayer:playbackDelegate:`，

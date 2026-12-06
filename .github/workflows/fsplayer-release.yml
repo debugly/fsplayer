@@ -37,8 +37,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        # 完整历史 + tag：Changelog 使用当前分支可达的最新发布 tag（含 beta）。
-        # 默认的浅克隆无法正确判断 tag 的分支归属。
+        # 完整历史用于验证上次发布的 tag 可从 HEAD 到达，并统计合入的贡献。
         fetch-depth: 0
         fetch-tags: true
 

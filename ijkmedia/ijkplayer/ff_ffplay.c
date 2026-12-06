@@ -136,6 +136,19 @@ static void update_sample_display(FFPlayer *ffp, uint8_t *samples, int samples_s
 static void ffp_toggle_buffering_l(FFPlayer *ffp, int start_buffering);
 static void ffp_check_buffering_l(FFPlayer *ffp);
 
+static int get_master_sync_type(VideoState *is)
+{
+    return __atomic_load_n(&is->av_sync_type, __ATOMIC_RELAXED);
+}
+
+static void update_master_sync_type(FFPlayer *ffp, int has_audio)
+{
+    int master = AV_SYNC_AUDIO_MASTER;
+    if (!has_audio)
+        master = ffp->external_clock_no_audio ? AV_SYNC_EXTERNAL_CLOCK : AV_SYNC_VIDEO_MASTER;
+    __atomic_store_n(&ffp->is->av_sync_type, master, __ATOMIC_RELAXED);
+}
+
 #include "ff_heic_tile.h"
 
 static int packet_queue_get_or_buffering(FFPlayer *ffp, PacketQueue *q, AVPacket *pkt, int *serial, int *finished)
@@ -686,7 +699,7 @@ static void video_image_display2(FFPlayer *ffp)
             int latest_video_seek_load_serial = __atomic_exchange_n(&(is->latest_video_seek_load_serial), -1, memory_order_seq_cst);
             if (latest_video_seek_load_serial == vp->frame_serial) {
                 ffp->stat.latest_seek_load_duration = (av_gettime() - is->latest_seek_load_start_at) / 1000;
-                if (ffp->av_sync_type == AV_SYNC_VIDEO_MASTER) {
+                if (get_master_sync_type(is) == AV_SYNC_VIDEO_MASTER) {
                     ffp_notify_msg2(ffp, FFP_MSG_VIDEO_SEEK_RENDERING_START, 1);
                 } else {
                     ffp_notify_msg2(ffp, FFP_MSG_VIDEO_SEEK_RENDERING_START, 0);
@@ -734,6 +747,7 @@ static void stream_component_close(FFPlayer *ffp, int stream_index)
     case AVMEDIA_TYPE_AUDIO:
         is->audio_st = NULL;
         is->audio_stream = -1;
+        update_master_sync_type(ffp, 0);
         break;
     case AVMEDIA_TYPE_VIDEO:
         is->video_st = NULL;
@@ -878,22 +892,6 @@ static void sync_clock_to_slave(Clock *c, Clock *slave)
     double slave_clock = get_clock(slave);
     if (!isnan(slave_clock) && (isnan(clock) || fabs(clock - slave_clock) > AV_NOSYNC_THRESHOLD))
         set_clock(c, slave_clock, slave->clock_serial);
-}
-
-static int get_master_sync_type(VideoState *is) {
-    if (is->av_sync_type == AV_SYNC_VIDEO_MASTER) {
-        if (is->video_st)
-            return AV_SYNC_VIDEO_MASTER;
-        else
-            return AV_SYNC_AUDIO_MASTER;
-    } else if (is->av_sync_type == AV_SYNC_AUDIO_MASTER) {
-        if (is->audio_st)
-            return AV_SYNC_AUDIO_MASTER;
-        else
-            return AV_SYNC_EXTERNAL_CLOCK;
-    } else {
-        return AV_SYNC_EXTERNAL_CLOCK;
-    }
 }
 
 static double _get_master_clock_apply_delay(VideoState *is, int apply)
@@ -1581,6 +1579,14 @@ static int convert_frame_format(SDL_Vout *vout, AVFrame *src_frame, const AVFram
         //
         vout->overlay_format = overlay_format;
     }
+
+#if defined(__ANDROID__)
+    /* Android uses YV12 for automatic planar output. Both renderers accept
+     * YUVJ420P directly; converting it to YUV420P would compress its range.
+     * Resolve this per frame so a stream format change keeps its own range. */
+    if (overlay_format == SDL_FCC_YV12 && src_format == AV_PIX_FMT_YUVJ420P)
+        overlay_format = SDL_FCC_J420;
+#endif
     
     enum AVPixelFormat dst_format = AV_PIX_FMT_NONE;
     switch (overlay_format) {
@@ -3292,7 +3298,7 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
     if (is->latest_audio_seek_load_serial == is->audio_clock_serial) {
         int latest_audio_seek_load_serial = __atomic_exchange_n(&(is->latest_audio_seek_load_serial), -1, memory_order_seq_cst);
         if (latest_audio_seek_load_serial == is->audio_clock_serial) {
-            if (ffp->av_sync_type == AV_SYNC_AUDIO_MASTER) {
+            if (get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER) {
                 ffp_notify_msg2(ffp, FFP_MSG_AUDIO_SEEK_RENDERING_START, 1);
             } else {
                 ffp_notify_msg2(ffp, FFP_MSG_AUDIO_SEEK_RENDERING_START, 0);
@@ -4010,6 +4016,7 @@ retry_android_software:
             }
             if ((ret = decoder_start(&is->auddec, audio_thread, ffp, "ff_audio_dec")) < 0)
                 goto out;
+            update_master_sync_type(ffp, 1);
             SDL_AoutPauseAudio(ffp->aout, 0);
             _ijkmeta_set_stream(ffp, avctx->codec_type, stream_index);
         }
@@ -4429,15 +4436,8 @@ static int read_thread(void *arg)
     is->show_mode = ffp->show_mode;
 
     /* open the streams */
-    ret = -1;
     if (st_index[AVMEDIA_TYPE_AUDIO] >= 0) {
-        ret = stream_component_open(ffp, st_index[AVMEDIA_TYPE_AUDIO]);
-    }
-    
-    //when open audio stream failed or no audio stream use video as av sync master.
-    if (ret || st_index[AVMEDIA_TYPE_AUDIO] == -1) {
-        ffp->av_sync_type = AV_SYNC_VIDEO_MASTER;
-        is->av_sync_type  = ffp->av_sync_type;
+        stream_component_open(ffp, st_index[AVMEDIA_TYPE_AUDIO]);
     }
 
     ret = -1;
@@ -5044,11 +5044,11 @@ static VideoState *stream_open(FFPlayer *ffp, const char *filename, AVInputForma
     ffp->startup_volume = av_clip(SDL_MIX_MAXVOLUME * ffp->startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
     is->audio_volume = ffp->startup_volume;
     is->muted = 0;
-    is->av_sync_type = ffp->av_sync_type;
 
     is->play_mutex = SDL_CreateMutex();
     is->accurate_seek_mutex = SDL_CreateMutex();
     ffp->is = is;
+    update_master_sync_type(ffp, 0);
     is->pause_req = !ffp->start_on_prepared;
 
     is->video_refresh_tid = SDL_CreateThreadEx(&is->_video_refresh_tid, video_refresh_thread, ffp, "ff_vout");
@@ -6403,6 +6403,12 @@ float ffp_get_audio_extra_delay(FFPlayer *ffp)
 
 void ffp_set_subtitle_extra_delay(FFPlayer *ffp, const float delay, int64_t * need_seek)
 {
+    if (!ffp || !ffp->is) {
+        if (need_seek) {
+            *need_seek = -1;
+        }
+        return;
+    }
     SDL_LockMutex(ffp->is->play_mutex);
     VideoState *is = ffp->is;
     int64_t ms = ffp_get_current_position_l(ffp);

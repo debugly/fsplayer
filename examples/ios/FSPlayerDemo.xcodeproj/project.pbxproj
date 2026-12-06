@@ -30,6 +30,8 @@
 		C9CC8BF92D91438F00D768BC /* FSDemoSampleViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C9CC8BE02D91438F00D768BC /* FSDemoSampleViewController.m */; };
 		C9CC8BFA2D91438F00D768BC /* FSDemoHistory.m in Sources */ = {isa = PBXBuildFile; fileRef = C9CC8BD62D91438F00D768BC /* FSDemoHistory.m */; };
 		C9CC8BFB2D91438F00D768BC /* FSDemoMainViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C9CC8BDD2D91438F00D768BC /* FSDemoMainViewController.m */; };
+		E39130000000000000000000 /* FSDemoSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = E39130000000000000000002 /* FSDemoSettingsViewController.m */; };
+		E39131000000000000000000 /* FSDemoPictureInPicture.m in Sources */ = {isa = PBXBuildFile; fileRef = E39131000000000000000002 /* FSDemoPictureInPicture.m */; };
 		DC8C3DD4AB281F11EE1EB0DC /* FSSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = D29DE69D16C547DFA26AE54F /* FSSceneDelegate.m */; };
 		E6903F0A17EAF70200CFD954 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E6903F0817EAF70200CFD954 /* InfoPlist.strings */; };
 		E6903F0C17EAF70200CFD954 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = E6903F0B17EAF70200CFD954 /* main.m */; };
@@ -101,7 +103,11 @@
 		C9CC8BDA2D91438F00D768BC /* FSDemoLocalFolderViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FSDemoLocalFolderViewController.h; sourceTree = "<group>"; };
 		C9CC8BDB2D91438F00D768BC /* FSDemoLocalFolderViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FSDemoLocalFolderViewController.m; sourceTree = "<group>"; };
 		C9CC8BDC2D91438F00D768BC /* FSDemoMainViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FSDemoMainViewController.h; sourceTree = "<group>"; };
+		E39130000000000000000001 /* FSDemoSettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FSDemoSettingsViewController.h; sourceTree = "<group>"; };
+		E39131000000000000000001 /* FSDemoPictureInPicture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FSDemoPictureInPicture.h; sourceTree = "<group>"; };
 		C9CC8BDD2D91438F00D768BC /* FSDemoMainViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FSDemoMainViewController.m; sourceTree = "<group>"; };
+		E39130000000000000000002 /* FSDemoSettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FSDemoSettingsViewController.m; sourceTree = "<group>"; };
+		E39131000000000000000002 /* FSDemoPictureInPicture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FSDemoPictureInPicture.m; sourceTree = "<group>"; };
 		C9CC8BDE2D91438F00D768BC /* FSDemoMainViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = FSDemoMainViewController.xib; sourceTree = "<group>"; };
 		C9CC8BDF2D91438F00D768BC /* FSDemoSampleViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FSDemoSampleViewController.h; sourceTree = "<group>"; };
 		C9CC8BE02D91438F00D768BC /* FSDemoSampleViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FSDemoSampleViewController.m; sourceTree = "<group>"; };
@@ -169,7 +175,11 @@
 				C9CC8BDA2D91438F00D768BC /* FSDemoLocalFolderViewController.h */,
 				C9CC8BDB2D91438F00D768BC /* FSDemoLocalFolderViewController.m */,
 				C9CC8BDC2D91438F00D768BC /* FSDemoMainViewController.h */,
+				E39130000000000000000001 /* FSDemoSettingsViewController.h */,
+				E39131000000000000000001 /* FSDemoPictureInPicture.h */,
 				C9CC8BDD2D91438F00D768BC /* FSDemoMainViewController.m */,
+				E39130000000000000000002 /* FSDemoSettingsViewController.m */,
+				E39131000000000000000002 /* FSDemoPictureInPicture.m */,
 				C9CC8BDE2D91438F00D768BC /* FSDemoMainViewController.xib */,
 				C9CC8BDF2D91438F00D768BC /* FSDemoSampleViewController.h */,
 				C9CC8BE02D91438F00D768BC /* FSDemoSampleViewController.m */,
@@ -361,6 +371,8 @@
 				C9CC8BF92D91438F00D768BC /* FSDemoSampleViewController.m in Sources */,
 				C9CC8BFA2D91438F00D768BC /* FSDemoHistory.m in Sources */,
 				C9CC8BFB2D91438F00D768BC /* FSDemoMainViewController.m in Sources */,
+				E39130000000000000000000 /* FSDemoSettingsViewController.m in Sources */,
+				E39131000000000000000000 /* FSDemoPictureInPicture.m in Sources */,
 				28A12567E9A1CAB692469BA3 /* FSVerticalFeed.m in Sources */,
 				8261A9D4B1BEADE34876988B /* FSVerticalSwipeViewController.m in Sources */,
 				0C3C9329EFDF28A47473EE77 /* UIImage+FSImageEffects.m in Sources */,

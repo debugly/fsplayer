@@ -116,8 +116,8 @@ def main():
     assert '"Renderer: "' not in presenter
     assert '"v-renderer"' not in presenter
     for relative in (
-        'examples/android/aura/src/main/java/com/debugly/aura/widget/media/FSVideoView.java',
-        'examples/android/aura/src/main/java/com/debugly/aura/testing/MainActivity.java',
+        'examples/android/fsplayerdemo/src/main/java/com/debugly/fsplayerdemo/widget/media/FSVideoView.java',
+        'examples/android/fsplayerdemo/src/main/java/com/debugly/fsplayerdemo/testing/MainActivity.java',
     ):
         text = (ROOT/relative).read_text()
         assert 'appendTitle("Vulkan")' not in text and 'appendTitle("FSPlayer")' not in text

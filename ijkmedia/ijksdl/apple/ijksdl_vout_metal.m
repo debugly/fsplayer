@@ -217,6 +217,16 @@ static int vout_display_overlay(SDL_Vout *vout, const Frame *frame, SDL_TextureO
     }
 }
 
+#if TARGET_OS_OSX
+static double vout_next_presentation_delay(SDL_Vout *vout)
+{
+    SDL_LockMutex(vout->mutex);
+    UIView<FSVideoOutputProtocol> *view = vout->opaque->outputView;
+    SDL_UnlockMutex(vout->mutex);
+    return [view respondsToSelector:@selector(nextPresentationDelay)] ? [view nextPresentationDelay] : 0;
+}
+#endif
+
 SDL_Vout *SDL_Vout_CreateForMetal(void)
 {
     SDL_Vout *vout = SDL_Vout_CreateInternal(sizeof(SDL_Vout_Opaque));
@@ -225,6 +235,9 @@ SDL_Vout *SDL_Vout_CreateForMetal(void)
     vout->create_overlay = vout_create_overlay;
     vout->free_l = vout_free_l;
     vout->display_overlay = vout_display_overlay;
+#if TARGET_OS_OSX
+    vout->next_presentation_delay = vout_next_presentation_delay;
+#endif
     return vout;
 }
 

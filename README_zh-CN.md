@@ -41,17 +41,15 @@ LGPL 协议开源，持续更新，永久免费使用。
 
 [完整功能列表](doc/all-feature.md)
 
-## 快速开始
+## 体验 Aura 影视库
 
-### 通过 Aura 体验 FSPlayer
+快速验证 FSPlayer 的最佳方式是安装 Aura 影视库，它集成了 FSPlayer 的绝大部分功能，支持 macOS 和 Android 两端。
 
-Aura 是基于 FSPlayer 的示例播放器。提供 macOS 和 安卓端安装包，
-
-- [Andorid 端 apk](https://github.com/debugly/fsplayer/releases?q=Aura+Android&expanded=true)
-- [macOS 端 app](https://github.com/debugly/fsplayer/releases?q=Aura+macOS&expanded=true)
+- [Android 端 APK](https://github.com/debugly/Aura/releases?q=Aura+Android&expanded=true)
+- [macOS 端 app](https://github.com/debugly/Aura/releases?q=Aura+macOS&expanded=true)
 - [macOS 端通过 brew 安装](https://github.com/debugly/homebrew-aura)
 
-### 接入示例
+## 快速开始
 
 ### Apple（Objective-C）
 

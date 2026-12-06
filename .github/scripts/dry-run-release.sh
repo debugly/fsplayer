@@ -12,6 +12,13 @@ mkdir -p /tmp/dryrun-bin
 cat > /tmp/dryrun-bin/gh <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
+  "api graphql")
+    echo '[{"data":{"repository":{"object":{"authors":{"nodes":[]}}}}}]'
+    ;;
+  "api --paginate")
+    # --slurp 返回分页数组；模拟来自发布分支的正式版和开发分支的 beta。
+    echo '[[{"tag_name":"1.1.0","target_commitish":"main","draft":false,"published_at":"2025-01-01T00:00:00Z"},{"tag_name":"1.1.1-beta-2","target_commitish":"dev-1.1.1","draft":false,"published_at":"2025-01-02T00:00:00Z"}]]'
+    ;;
   "release list")
     # 假装已有 beta-2 和一个正式版 tag
     printf '1.1.1-beta-2\n1.1.0\n'

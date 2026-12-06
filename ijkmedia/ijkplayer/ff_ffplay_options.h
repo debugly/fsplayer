@@ -62,6 +62,8 @@ static const AVOption ffp_context_options[] = {
     // original options in ffplay.c
     { "an",                             "disable audio stream",
         OPTION_OFFSET(audio_disable),   OPTION_INT(0, 0, 1) },
+    { "external-clock-no-audio",        "use the external clock when no audio stream is active",
+        OPTION_OFFSET(external_clock_no_audio), OPTION_INT(0, 0, 1) },
     { "vn",                             "disable video stream",
         OPTION_OFFSET(video_disable),   OPTION_INT(0, 0, 1) },
     { "sn",                             "disable subtitle stream",

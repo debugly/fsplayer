@@ -83,6 +83,10 @@ typedef struct SDL_TextureOverlay SDL_TextureOverlay;
 - (BOOL)displayAttach:(FSOverlayAttach *)attach;
 
 @optional
+// Seconds until the presentation slot for the next submitted frame. Return zero
+// for an inactive display link or an output without a predictable refresh time.
+- (NSTimeInterval)nextPresentationDelay;
+
 // Return NO to fall back to displayAttach: with a complete video attach.
 - (BOOL)refreshAttach:(nullable SDL_TextureOverlay *)overlay;
 

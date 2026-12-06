@@ -41,19 +41,17 @@ FSPlayer is open source under the LGPL, actively maintained, and free to use.
 
 [Full feature list](doc/all-feature_en-US.md)
 
-## Quick Start
+## Try the Aura Video Library
 
-### Try FSPlayer with Aura
+The quickest way to try FSPlayer is to install Aura, a video library app that supports most of FSPlayer’s features on both macOS and Android.
 
-Aura is a sample player built with FSPlayer. It is available for macOS and Android.
-
-- [Download the Android APK](https://github.com/debugly/fsplayer/releases?q=Aura+Android&expanded=true)
-- [Download the macOS app](https://github.com/debugly/fsplayer/releases?q=Aura+macOS&expanded=true)
+- [Download the Android APK](https://github.com/debugly/Aura/releases?q=Aura+Android&expanded=true)
+- [Download the macOS app](https://github.com/debugly/Aura/releases?q=Aura+macOS&expanded=true)
 - [Install on macOS with Homebrew](https://github.com/debugly/homebrew-aura)
 
-### Integration Examples
+## Quick Start
 
-#### Apple (Objective-C)
+### Apple (Objective-C)
 
 This example uses macOS.
 
@@ -72,7 +70,7 @@ self.player.shouldAutoplay = YES;
 [self.player prepareToPlay];
 ```
 
-#### Android (Java)
+### Android (Java)
 
 Once the `SurfaceView` surface is ready, set the media source and prepare the player asynchronously.
 

@@ -67,6 +67,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *protocolWhitelist;
 //setup audio session use AVAudioSessionCategoryPlayback, observer and handle interrupt event on iOS platform
 @property(nonatomic) BOOL automaticallySetupAudioSession;
+#if !TARGET_OS_TV
+/// 创建播放器前设置。默认 NO，prepare 和 start 均返回 NO。设为 YES 仅开放画中画接口。
+@property(nonatomic) BOOL pictureInPictureEnabled;
+#endif
 //default is 0, when the value is 0, it is not turned on.
 @property(nonatomic) NSTimeInterval currentPlaybackTimeNotificationInterval;
 

@@ -17,6 +17,7 @@
 #import "FSVerticalSwipeViewController.h"
 
 #import "FSVerticalFeed.h"
+#import "FSDemoPictureInPicture.h"
 #import "UIImage+FSImageEffects.h"
 
 #import <FSPlayer/FSPlayerKit.h>
@@ -45,6 +46,7 @@ typedef NS_ENUM(NSInteger, FSPanDirection) {
 @property(nonatomic, strong) UIView *panView;
 
 @property(nonatomic, strong) id<FSMediaPlayback> player;
+@property(nonatomic, strong) FSDemoPictureInPicture *pictureInPicturePreference;
 
 /// Overlay controls, kept above the pan view so they do not slide away.
 @property(nonatomic, strong) UILabel *titleLabel;
@@ -60,6 +62,14 @@ typedef NS_ENUM(NSInteger, FSPanDirection) {
 @implementation FSVerticalSwipeViewController
 
 #pragma mark - Lifecycle
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -286,6 +296,7 @@ typedef NS_ENUM(NSInteger, FSPanDirection) {
     [self teardownPlayer];
 
     FSOptions *options = [FSOptions optionsByDefault];
+    options.pictureInPictureEnabled = YES;
     options.automaticallySetupAudioSession = YES;
     options.currentPlaybackTimeNotificationInterval = 0.5;
 
@@ -298,6 +309,7 @@ typedef NS_ENUM(NSInteger, FSPanDirection) {
     [self.panView addSubview:player.view];
 
     self.player = player;
+    self.pictureInPicturePreference = [[FSDemoPictureInPicture alloc] initWithPlayer:player];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(playbackStateDidChange:)
                                                  name:FSPlayerPlaybackStateDidChangeNotification
@@ -342,6 +354,8 @@ typedef NS_ENUM(NSInteger, FSPanDirection) {
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:FSPlayerPlaybackStateDidChangeNotification
                                                   object:self.player];
+    self.pictureInPicturePreference = nil;
+    [(FSPlayer *)self.player destroyPictureInPictureController];
     [self.player stop];
     [self.player.view removeFromSuperview];
     self.player = nil;
