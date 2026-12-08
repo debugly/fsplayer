@@ -1,3 +1,7 @@
+## tag 1.1.5
+
+- fix(Player): correct seek and A/V sync when audio and video stream timestamps are misaligned (#111)
+
 ## tag 1.1.4
 
 - fix(Apple): correct video range and HDR10 rendering （#5）

@@ -937,6 +937,28 @@ static void check_external_clock_speed(VideoState *is) {
    }
 }
 
+/*
+ #111 Fix A helper: 判断某条流是否覆盖给定的时间点 ts（单位 AV_TIME_BASE）。
+ 覆盖定义为 start - tol <= ts <= start + duration + tol；duration 未知时只检查下界。
+ 用于 seek 选流：目标落在视频覆盖外而音频覆盖时，改按音频流定位。
+ */
+static int ffp_stream_covers_ts(AVStream *st, int64_t ts /* AV_TIME_BASE */)
+{
+    if (!st)
+        return 0;
+    const int64_t tol = 100000; // 0.1s 容差
+    int64_t start = (st->start_time == AV_NOPTS_VALUE) ? 0
+                    : av_rescale_q(st->start_time, st->time_base, AV_TIME_BASE_Q);
+    if (ts < start - tol)
+        return 0;
+    if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
+        int64_t dur = av_rescale_q(st->duration, st->time_base, AV_TIME_BASE_Q);
+        if (ts > start + dur + tol)
+            return 0;
+    }
+    return 1;
+}
+
 /* seek in the stream */
 static int stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
 {
@@ -1198,7 +1220,10 @@ retry:
              check audioq.duration avoid video picture wait audio forever.
              */
             if (!is->step_on_seeking && !is->step && get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER && !is->audio_accurate_seek_req) {
-                if (is->audio_stream >= 0 && isnan(get_master_clock(is)) && is->auddec.finished != is->audioq.serial && vp->pts > 0 && is->audioq.duration > 1) {
+                if (is->audio_stream >= 0 && isnan(get_master_clock(is)) && is->auddec.finished != is->audioq.serial && vp->pts > 0 && is->audioq.duration > 1
+                    //#111 Fix B3: start-late 门控期间 audclk 为 NaN 是预期的(音频尚未到起始)，此时不应挂起视频等待；
+                    //仅当音频应覆盖当前画面位置却 master 仍为 NaN(真正的 seek 后等待)才等待。
+                    && ffp_stream_covers_ts(is->audio_st, (int64_t)(vp->pts * AV_TIME_BASE))) {
                     av_usleep(1000);
                     av_log(NULL,AV_LOG_DEBUG,"wait master clock,video pts is:%0.3f,serial:%d\n", vp->pts, vp->frame_serial);
                     goto display;
@@ -1233,7 +1258,47 @@ retry:
                     goto display;
                 }
             }
-            
+
+            /*
+             #111 Fix B2: 音视频起止时间戳不对齐时，seek 到「音频独占区间」后视频会出现两种异常：
+               (1) 视频已结束，但队列里还有落后 master 很多的残帧被逐帧缓慢重放；
+               (2) 视频内容在更靠后的位置，画面领先 master 很多却被按从属时钟慢速爬行推进。
+             仅在大间隙(>AV_GAP)、audio 为主时钟、非 step/seek、master 有效时介入，正常亚秒级同步不受影响：
+               - 视频远落后 master 且视频已结束 → 快速丢残帧到末帧后冻结；
+               - 视频远领先 master 且音频仍在供给 → 冻结当前帧等待音频追上。
+             用 finished 门限区分子场景：end-early seek(音频已结束)不触发 HOLD；start-late 从头播放
+             (视频未结束)不触发 DROP。
+             */
+            if (!is->step && !is->step_on_seeking && audio_delay == 0 && is->audio_st
+                && get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER
+                && !is->audio_accurate_seek_req && !isnan(get_master_clock(is))) {
+                const double FSAVSYNC_AV_GAP = 1.0;
+                double master = get_master_clock(is);
+                double avdiff = get_clock(&is->vidclk) - get_clock_with_delay(&is->audclk);
+                //视频流是否覆盖当前 master 位置：不覆盖说明 master 已越过视频末尾，画面里的帧是陈旧残帧
+                int video_covers_master = ffp_stream_covers_ts(is->video_st, (int64_t)(master * AV_TIME_BASE));
+                int audio_coming = (is->auddec.finished != is->audioq.serial);
+                if (!isnan(avdiff) && avdiff < -FSAVSYNC_AV_GAP && !video_covers_master
+                    && (frame_queue_nb_remaining(&is->pictq) > 1 || is->viddec.finished != is->videoq.serial)) {
+                    //master 已越过视频末尾：画面残帧远落后音频，直接丢弃快速逼近末帧，不逐帧缓慢重放。
+                    //仅当"队列只剩 1 帧且视频已结束"（真正的末帧）才落到正常路径显示并冻结。
+                    SDL_LockMutex(is->pictq.mutex);
+                    if (!isnan(vp->pts))
+                        update_video_pts(is, vp->pts, vp->pos, vp->frame_serial);
+                    SDL_UnlockMutex(is->pictq.mutex);
+                    frame_queue_next(&is->pictq);
+                    ff_sub_drop_old_frames(is->ffSub);
+                    goto retry;
+                } else if (!isnan(avdiff) && avdiff > FSAVSYNC_AV_GAP && audio_coming) {
+                    //画面领先音频很多且音频仍在供给：冻结当前帧等音频追上，避免爬行
+                    SDL_LockMutex(is->pictq.mutex);
+                    if (!isnan(lastvp->pts))
+                        update_video_pts(is, lastvp->pts, lastvp->pos, lastvp->frame_serial);
+                    SDL_UnlockMutex(is->pictq.mutex);
+                    goto display;
+                }
+            }
+
             time= av_gettime_relative() / 1000000.0;
             if (isnan(is->frame_timer) || time < is->frame_timer)
                 is->frame_timer = time;
@@ -3185,6 +3250,36 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
         consume_audio_buffer(ffp, drop_diff);
     }
 
+    /*
+     #111 Fix B3: 音频迟开始(start-late：视频 0–20、音频 10–20)时，音频采样(pts 10+)会在呈现时间 0 就被
+     输出，造成「全程有声 + 视频被跳变的 audclk 当从属时钟硬追而加速」。此处门控：当呈现时间(vidclk)
+     尚未到达音频起始(音频流不覆盖当前 vidclk 位置)且音频内容在未来时，输出静音并直接返回——不消费
+     audio_buf、不更新 audclk(保持 NaN)。于是 master 为 NaN→进度跟随 vidclk、compute_target_delay
+     的 diff 为 NaN→视频自然 1x 播放；待 vidclk 推进到音频起始，门控打开，音频从起始出声、audclk 接管。
+     仅 start-late 区间触发：音频已结束(end-early)因 auddec.finished 条件被排除；音频覆盖全程(end-late/
+     正常对齐)因覆盖判断被排除。
+     */
+    if (!is->step && !is->audio_accurate_seek_req
+        && is->video_st && is->audio_st
+        && is->auddec.finished != is->audioq.serial) {
+        //注意：不排除 step_on_seeking——seek 落到无音频区后、首帧视频显示前这段窗口
+        //(step_on_seeking=1) 恰恰最需要门控静音，否则音频会在此漏出。
+        //呈现位置参考：优先 vidclk；seek 刚完成、首帧视频未解出时 vidclk 仍为 NaN，
+        //改用 extclk(seek 时已被设为目标位置、门控期间仅被 vidclk 同步)，避免该窗口漏出音频。
+        double ref = get_clock(&is->vidclk);
+        if (isnan(ref))
+            ref = get_clock(&is->extclk);
+        if (!isnan(ref)
+            && !ffp_stream_covers_ts(is->audio_st, (int64_t)(ref * AV_TIME_BASE))) {
+            double aclk = get_clock(&is->audclk);
+            if (isnan(aclk) || aclk > ref) {
+                memset(stream, 0, len);
+                update_sample_display(ffp, NULL, -1);
+                return;
+            }
+        }
+    }
+
     int gotFrame = 0;
     while (len > 0) {
         if (is->audio_buf_index >= is->audio_buf_size) {
@@ -4537,11 +4632,32 @@ static int read_thread(void *arg)
 // FIXME the +-2 is due to rounding being not done in the correct direction in generation
 //      of the seek_pos/seek_rel variables
 
+            /*
+             #111 Fix A: 音视频起止时间戳不对齐时，demuxer 默认按视频(默认)流定位；当目标落在视频流
+             覆盖范围之外（音轨提前开始 / 视频提前结束的区间），视频会被钳到最近关键帧并把音频一起
+             拖偏（表现为 seek 必从视频边界处起播）。因此当视频流不覆盖目标、而音频流覆盖时，改用音频
+             流索引定位，timestamp 需换算到该流 time_base。正常对齐文件视频总是覆盖目标，走默认分支，
+             行为不变。byte seek 不参与。
+             */
+            int seek_stream_index = -1;
+            int64_t seek_ts = seek_target, seek_ts_min = seek_min, seek_ts_max = seek_max;
+            if (!(is->seek_flags & AVSEEK_FLAG_BYTE)
+                && is->audio_st && !ffp_stream_covers_ts(is->video_st, seek_target)
+                && ffp_stream_covers_ts(is->audio_st, seek_target)) {
+                AVRational tb = is->audio_st->time_base;
+                seek_stream_index = is->audio_stream;
+                seek_ts     = av_rescale_q(seek_target, AV_TIME_BASE_Q, tb);
+                seek_ts_min = (seek_min == INT64_MIN) ? INT64_MIN : av_rescale_q(seek_min, AV_TIME_BASE_Q, tb);
+                seek_ts_max = (seek_max == INT64_MAX) ? INT64_MAX : av_rescale_q(seek_max, AV_TIME_BASE_Q, tb);
+                av_log(ffp, AV_LOG_INFO, "FSAVSYNC seek by audio stream %d, target=%0.3f\n",
+                       seek_stream_index, seek_target / (double)AV_TIME_BASE);
+            }
+
             ffp_toggle_buffering(ffp, 1);
             //fix after seek audio queue not flush cause wrong sound.
             SDL_AoutFlushAudio(ffp->aout);
             ffp_notify_msg3(ffp, FFP_MSG_BUFFERING_UPDATE, 0, 0);
-            ret = avformat_seek_file(is->ic, -1, seek_min, seek_target, seek_max, is->seek_flags);
+            ret = avformat_seek_file(is->ic, seek_stream_index, seek_ts_min, seek_ts, seek_ts_max, is->seek_flags);
             if (ret < 0) {
                 av_log(NULL, AV_LOG_ERROR,
                        "%s: error while seeking\n", is->ic->url);
@@ -5688,6 +5804,23 @@ long ffp_get_current_position_l(FFPlayer *ffp)
 
     int64_t pos = 0;
     double pos_clock = get_master_clock(is);
+    /*
+     #111 Fix B1: 音视频起止不对齐时，主时钟(音频)在某些区间不代表真实进度：
+       - 音频已结束(end-early)：audclk 以墙钟空跑，不再是真实位置；
+       - 音频尚未开始(start-late seek 到音频起始之前)：audclk 跳到音频首 pts，领先真实画面。
+     这两种区间改用 vidclk 取进度，使进度条与画面一致。用「音频是否覆盖当前画面位置(vidclk)」区分：
+     end-late seek 到音频独占区时音频仍覆盖画面(冻结的)末帧位置→保持 audclk，不受影响。正常对齐文件
+     音频覆盖且未结束→保持 audclk，零回归。
+     */
+    if (is->audio_st && is->video_st && !isnan(pos_clock)) {
+        double v = get_clock(&is->vidclk);
+        if (!isnan(v)) {
+            int audio_done = (is->auddec.finished == is->audioq.serial);
+            int audio_covers_here = ffp_stream_covers_ts(is->audio_st, (int64_t)(v * AV_TIME_BASE));
+            if (audio_done || !audio_covers_here)
+                pos_clock = v;
+        }
+    }
     if (isnan(pos_clock)) {
         if (is->seek_buffering) {
             pos = fftime_to_milliseconds(is->seek_pos);
