@@ -1646,11 +1646,11 @@ static int convert_frame_format(SDL_Vout *vout, AVFrame *src_frame, const AVFram
     }
 
 #if defined(__ANDROID__)
-    /* Android uses YV12 for automatic planar output. Both renderers accept
-     * YUVJ420P directly; converting it to YUV420P would compress its range.
-     * Resolve this per frame so a stream format change keeps its own range. */
-    if (overlay_format == SDL_FCC_YV12 && src_format == AV_PIX_FMT_YUVJ420P)
-        overlay_format = SDL_FCC_J420;
+    /* Both Android renderers accept these planar formats directly. Keep the
+     * frame's quantization range and bit depth on the automatic YV12 path. */
+    if (overlay_format == SDL_FCC_YV12 &&
+        (src_format == AV_PIX_FMT_YUVJ420P || src_format == AV_PIX_FMT_YUV420P10LE))
+        return SDL_VoutConvertFrame(vout, src_format, src_frame, outFrame);
 #endif
     
     enum AVPixelFormat dst_format = AV_PIX_FMT_NONE;
