@@ -9,7 +9,7 @@
 [Apple Integration Guide](doc/getting-started-apple_en-US.md) · [Android Integration Guide](doc/getting-started-android_en-US.md) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/debugly/fsplayer/issues)
 
 [![FSPlayer Version](https://img.shields.io/github/v/release/debugly/fsplayer?filter=%21Aura-%2A&sort=semver&color=green)](https://github.com/debugly/fsplayer/releases)
-[![MvnRepository](https://badges.mvnrepository.com/badge/io.github.debugly/fsplayer/badge.svg?label=MvnRepository)](https://mvnrepository.com/artifact/io.github.debugly/fsplayer)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.debugly/fsplayer)](https://central.sonatype.com/artifact/io.github.debugly/fsplayer)
 ![iOS 12.0](https://img.shields.io/badge/iOS-12.0-blue)
 ![macOS 10.14](https://img.shields.io/badge/macOS-10.14-blue)
 ![tvOS 12.0](https://img.shields.io/badge/tvOS-12.0-blue)
