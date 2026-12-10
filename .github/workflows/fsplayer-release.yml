@@ -16,6 +16,11 @@ on:
         description: publish beta edition
         default: true
         required: false
+      publish_maven:
+        type: boolean
+        description: publish AAR to Maven Central
+        default: false
+        required: false
 # ABI 固定为真机需要的两个：arm64-v8a + armeabi-v7a。x86/x86_64 只有模拟器用，
 # 每次都编进来会让 AAR 体积翻倍、CI 时间明显变长。
 
@@ -338,7 +343,9 @@ jobs:
     #   GPG_PRIVATE_KEY（ASCII-armored 私钥）/ GPG_PASSPHRASE
     # 用 publishAndReleaseToMavenCentral 而不是 publishToMavenCentral：后者只上传成
     # 「待发布部署」，还得去 Portal 手动点一次 Release 才真正对外可见。
+    # 默认不发布，由 workflow_dispatch 的 publish_maven 选项手动控制。
     - name: Publish to Maven Central
+      if: ${{ inputs.publish_maven }}
       env:
         ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
         ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
