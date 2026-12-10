@@ -9,6 +9,7 @@
 [Apple端使用文档](doc/getting-started-apple.md) · [安卓端使用文档](doc/getting-started-android.md) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/debugly/fsplayer/issues)
 
 [![FSPlayer Version](https://img.shields.io/github/v/release/debugly/fsplayer?filter=%21Aura-%2A&sort=semver&color=green)](https://github.com/debugly/fsplayer/releases)
+[![MvnRepository](https://badges.mvnrepository.com/badge/io.github.debugly/fsplayer/badge.svg?label=MvnRepository)](https://mvnrepository.com/artifact/io.github.debugly/fsplayer)
 ![Static Badge](https://img.shields.io/badge/iOS-12.0-blue)
 ![Static Badge](https://img.shields.io/badge/macOS-10.14-blue)
 ![Static Badge](https://img.shields.io/badge/tvOS-12.0-blue)
