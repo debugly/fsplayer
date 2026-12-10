@@ -42,6 +42,10 @@ public final class FSHudPresenter {
         mHud = hud;
     }
 
+    public void invalidateMeta() {
+        mMeta = null;
+    }
+
     public void refresh() {
         if (mPlayer == null || mHud == null) {
             return;

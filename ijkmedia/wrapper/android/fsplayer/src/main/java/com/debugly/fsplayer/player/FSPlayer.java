@@ -1617,6 +1617,11 @@ public final class FSPlayer extends AbstractMediaPlayer {
                     case MEDIA_INFO_PLAYBACK_STATE_CHANGED:
                         player.updatePlaybackSchedule(msg.arg2);
                         break;
+                    case MEDIA_INFO_SELECTED_STREAM_CHANGED:
+                        if (player.mHudPresenter != null) {
+                            player.mHudPresenter.invalidateMeta();
+                        }
+                        break;
                 }
                 player.notifyOnInfo(msg.arg1, msg.arg2);
                 // No real default action so far.

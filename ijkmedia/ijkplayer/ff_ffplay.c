@@ -628,7 +628,9 @@ static int ff_apply_subtitle_stream_change(FFPlayer *ffp)
     int pre_stream;
     int r = ff_sub_update_stream_if_need(is->ffSub, &update_stream, &pre_stream);
     if (r > 0) {
+        ijkmeta_lock(ffp->meta);
         ijkmeta_set_int64_l(ffp->meta, FSM_KEY_TIMEDTEXT_STREAM, update_stream);
+        ijkmeta_unlock(ffp->meta);
         ffp_notify_msg1(ffp, FFP_MSG_SELECTED_STREAM_CHANGED);
         
         int type = ff_sub_current_stream_type(is->ffSub);
@@ -640,12 +642,16 @@ static int ff_apply_subtitle_stream_change(FFPlayer *ffp)
             ff_sub_seek_to(is->ffSub, delay, sec);
         }
     } else if (r == 0) {
+        ijkmeta_lock(ffp->meta);
         ijkmeta_set_int64_l(ffp->meta, FSM_KEY_TIMEDTEXT_STREAM, -1);
+        ijkmeta_unlock(ffp->meta);
         ffp_notify_msg1(ffp, FFP_MSG_SELECTED_STREAM_CHANGED);
     } else if (r < -1) {
         //when closed pre stream,need send stream changed msg.
         if (pre_stream >= 0) {
+            ijkmeta_lock(ffp->meta);
             ijkmeta_set_int64_l(ffp->meta, FSM_KEY_TIMEDTEXT_STREAM, -1);
+            ijkmeta_unlock(ffp->meta);
             ffp_notify_msg1(ffp, FFP_MSG_SELECTED_STREAM_CHANGED);
         }
         //send selecting new stream failed msg.
@@ -3795,6 +3801,7 @@ fail:
 
 static void _ijkmeta_set_stream(FFPlayer* ffp, int type, int stream)
 {
+    ijkmeta_lock(ffp->meta);
     switch (type) {
         case AVMEDIA_TYPE_VIDEO:
             ijkmeta_set_int64_l(ffp->meta, FSM_KEY_VIDEO_STREAM, stream);
@@ -3809,6 +3816,7 @@ static void _ijkmeta_set_stream(FFPlayer* ffp, int type, int stream)
         default:
             break;
     }
+    ijkmeta_unlock(ffp->meta);
 }
 
 /* open a given stream. Return 0 if OK */
@@ -6605,7 +6613,9 @@ int ffp_add_active_external_subtitle(FFPlayer *ffp, const char *file_name)
         }
         return 0;
     } else if (r == 0) {
+        ijkmeta_lock(ffp->meta);
         ijkmeta_append_child_l(ffp->meta, stream_meta);
+        ijkmeta_unlock(ffp->meta);
         //succ,not send STREAM_CHANGED msg because would send after selected the new stream int vout thread.
         int ret = ff_sub_record_need_select_stream(is->ffSub, idx);
         if (ret == 1) {
@@ -6631,7 +6641,9 @@ int ffp_addOnly_external_subtitle(FFPlayer *ffp, const char *file_name)
     IjkMediaMeta *stream_meta = NULL;
     int r = ff_sub_add_ex_subtitle(is->ffSub, file_name, &stream_meta, NULL);
     if (r == 0) {
+        ijkmeta_lock(ffp->meta);
         ijkmeta_append_child_l(ffp->meta, stream_meta);
+        ijkmeta_unlock(ffp->meta);
         ffp_notify_msg1(ffp, FFP_MSG_SELECTED_STREAM_CHANGED);
     }
     return r;
@@ -6650,7 +6662,9 @@ int ffp_addOnly_external_subtitles(FFPlayer *ffp, const char *file_names [], int
         if (file) {
             IjkMediaMeta *stream_meta = NULL;
             if (ff_sub_add_ex_subtitle(is->ffSub, file, &stream_meta, NULL) == 0) {
+                ijkmeta_lock(ffp->meta);
                 ijkmeta_append_child_l(ffp->meta, stream_meta);
+                ijkmeta_unlock(ffp->meta);
                 ret ++;
             }
         } else {
