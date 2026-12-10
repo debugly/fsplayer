@@ -1,0 +1,225 @@
+name: publish-maven-central
+# 按指定 Git tag 单独构建并发布 Android AAR 到 Maven Central（Central Portal）。
+# 适用于补发历史正式版本（如 1.1.2、1.1.3、1.1.4）或某次发布仅 Maven Central 失败后重试。
+#
+# 本 workflow 只做 Android AAR 构建、文档校验与 Maven Central 发布，
+# 不创建/修改 GitHub Release、不改 Git Tag、不更新 fsplayer-spm、也不编 Apple。
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        type: string
+        description: Comma-separated git tags to publish (e.g. 1.1.2,1.1.3,1.1.4)
+        default: '1.1.2,1.1.3,1.1.4'
+        required: true
+      dry_run:
+        type: boolean
+        description: Run publishToMavenLocal only (build, verify docs & GPG sign without uploading to Central)
+        default: false
+        required: false
+
+jobs:
+  prepare:
+    name: parse-tags
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.parse.outputs.tags }}
+    steps:
+    - name: Parse and validate tags
+      id: parse
+      env:
+        RAW_TAGS: ${{ inputs.tags }}
+      run: |
+        python3 - <<'PY'
+        import json, os, re, sys
+
+        raw = os.environ.get("RAW_TAGS", "")
+        tags = []
+        seen = set()
+        for part in raw.split(","):
+            t = part.strip()
+            if not t:
+                continue
+            if not re.fullmatch(r"[0-9A-Za-z._-]+", t):
+                print(f"::error::Invalid tag name: {t!r}", file=sys.stderr)
+                sys.exit(1)
+            if t not in seen:
+                seen.add(t)
+                tags.append(t)
+
+        if not tags:
+            print("::error::No valid tags provided", file=sys.stderr)
+            sys.exit(1)
+
+        encoded = json.dumps(tags)
+        print(f"Resolved tags ({len(tags)}): {encoded}")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"tags={encoded}\n")
+        PY
+
+  publish:
+    name: publish (${{ matrix.tag }})
+    needs: prepare
+    runs-on: macos-26
+    # 复用 fsplayer-maven environment 中的 Portal token 和 GPG 凭据。
+    environment: fsplayer-maven
+    strategy:
+      fail-fast: false
+      # 串行发布：避免同命名空间并发上传 Central Portal 产生冲突，
+      # 并按输入顺序依次发布（列表最后一个成为 metadata 中的最新上传版本）。
+      max-parallel: 1
+      matrix:
+        tag: ${{ fromJson(needs.prepare.outputs.tags) }}
+
+    steps:
+    - name: Checkout tag ${{ matrix.tag }}
+      uses: actions/checkout@v7
+      with:
+        ref: refs/tags/${{ matrix.tag }}
+        submodules: recursive
+
+    - name: Detect Android project layout
+      id: layout
+      run: |
+        set -euo pipefail
+        if [[ -d ijkmedia/wrapper/android/fsplayer ]]; then
+          ANDROID_DIR="ijkmedia/wrapper/android"
+        elif [[ -d android/fsplayer ]]; then
+          ANDROID_DIR="android"
+        else
+          echo "::error::Cannot find fsplayer Android project directory at tag ${{ matrix.tag }}"
+          exit 1
+        fi
+
+        if grep -q 'libyuv\.a' "${ANDROID_DIR}/fsplayer/src/main/cpp/CMakeLists.txt"; then
+          FFTOOLCHAIN_LIBS="ass yuv ffmpeg"
+        else
+          FFTOOLCHAIN_LIBS="ass ffmpeg"
+        fi
+
+        echo "android_dir=${ANDROID_DIR}" >> "$GITHUB_OUTPUT"
+        echo "fftoolchain_libs=${FFTOOLCHAIN_LIBS}" >> "$GITHUB_OUTPUT"
+        echo "::notice::tag=${{ matrix.tag }} android_dir=${ANDROID_DIR} libs='${FFTOOLCHAIN_LIBS}'"
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - name: Set up Android NDK
+      uses: nttld/setup-ndk@v1
+      with:
+        ndk-version: r27c
+        add-to-path: true
+        link-to-sdk: true
+        local-cache: false
+
+    - name: Install Android platforms, build-tools and CMake
+      run: |
+        set -euo pipefail
+        SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+        test -d "$SDK" || { echo "::error::no Android SDK at $SDK"; exit 1; }
+        echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+        export PATH="$SDK/cmdline-tools/latest/bin:$PATH"
+        sdkmanager --version
+        yes | sdkmanager --licenses > /dev/null || true
+        sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "cmake;3.22.1"
+        sdkmanager --list_installed | head -20 || true
+
+    - name: Download Pre Compiled Android Dependencies
+      run: |
+        set -euo pipefail
+        ./FFToolChain/main.sh install -p android -l "${{ steps.layout.outputs.fftoolchain_libs }}"
+
+    - name: Prepare Distribution Documents
+      run: |
+        set -euo pipefail
+        docs="${{ steps.layout.outputs.android_dir }}/fsplayer/src/main/resources/META-INF/fsplayer"
+        mkdir -p "$docs"
+        cp COPYING.LGPLv2.1 "$docs/LICENSE"
+        cp NOTICE README.md CHANGELOG.md "$docs/"
+
+    - name: Build and Verify AAR
+      run: |
+        set -euo pipefail
+        ANDROID_DIR="${{ steps.layout.outputs.android_dir }}"
+        chmod +x "${ANDROID_DIR}/gradlew"
+        (
+          cd "$ANDROID_DIR"
+          ./gradlew :fsplayer:assembleRelease \
+            -PabiFilters="arm64-v8a,armeabi-v7a" \
+            -PversionName="${{ matrix.tag }}" \
+            --no-daemon --stacktrace
+        )
+
+        AAR_PATH="${ANDROID_DIR}/fsplayer/build/outputs/aar/fsplayer-release.aar"
+        python3 - "$AAR_PATH" <<'PY'
+        import sys
+        from io import BytesIO
+        from pathlib import Path
+        from zipfile import ZipFile
+
+        aar_path = Path(sys.argv[1])
+        documents = {
+            "LICENSE": Path("COPYING.LGPLv2.1").read_bytes(),
+            **{name: Path(name).read_bytes() for name in ("NOTICE", "README.md", "CHANGELOG.md")},
+        }
+        with ZipFile(aar_path) as aar:
+            with ZipFile(BytesIO(aar.read("classes.jar"))) as classes:
+                for document, expected in documents.items():
+                    if classes.read(f"META-INF/fsplayer/{document}") != expected:
+                        raise RuntimeError(f"AAR: incorrect {document}")
+        print(f"Verified LICENSE, NOTICE, README.md and CHANGELOG.md in {aar_path}")
+        PY
+
+    - name: Publish to Maven Central
+      env:
+        DRY_RUN: ${{ inputs.dry_run }}
+        VERSION: ${{ matrix.tag }}
+        ANDROID_DIR: ${{ steps.layout.outputs.android_dir }}
+        ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+        ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY }}
+        ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
+      run: |
+        set -euo pipefail
+        if [[ "$DRY_RUN" == "true" ]]; then
+          required_vars=(
+            ORG_GRADLE_PROJECT_signingInMemoryKey
+            ORG_GRADLE_PROJECT_signingInMemoryKeyPassword
+          )
+          task=":fsplayer:publishToMavenLocal"
+        else
+          required_vars=(
+            ORG_GRADLE_PROJECT_mavenCentralUsername
+            ORG_GRADLE_PROJECT_mavenCentralPassword
+            ORG_GRADLE_PROJECT_signingInMemoryKey
+            ORG_GRADLE_PROJECT_signingInMemoryKeyPassword
+          )
+          task=":fsplayer:publishAndReleaseToMavenCentral"
+        fi
+
+        for k in "${required_vars[@]}"; do
+          if [[ -z "${!k}" ]]; then
+            echo "::error::$k is empty - configure the MAVEN_CENTRAL_*/GPG_* secrets in environment fsplayer-maven first"
+            exit 1
+          fi
+        done
+
+        chmod +x "${ANDROID_DIR}/gradlew"
+        cd "$ANDROID_DIR"
+        ./gradlew "$task" \
+          -PabiFilters="arm64-v8a,armeabi-v7a" \
+          -PversionName="$VERSION" \
+          --no-daemon --stacktrace
+
+        if [[ "$DRY_RUN" == "true" ]]; then
+          ls -la "$HOME/.m2/repository/io/github/debugly/fsplayer/${VERSION}/"
+          echo "::notice::[dry_run] io.github.debugly:fsplayer:${VERSION} 已构建并签名到本地 Maven 仓库（未上传 Central）"
+        else
+          echo "::notice::io.github.debugly:fsplayer:${VERSION} 已发布到 Maven Central，同步通常需要几分钟"
+        fi
