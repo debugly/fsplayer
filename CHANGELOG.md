@@ -1,6 +1,8 @@
 ## tag 1.1.5
 
 - fix(Player): correct seek and A/V sync when audio and video stream timestamps are misaligned (#111)
+- fix(Android): align Vulkan and OpenGL ES color output (#112)
+- fix(Android): re-enable Maven Central AAR publishing in release workflow (#113)
 
 ## tag 1.1.4
 
