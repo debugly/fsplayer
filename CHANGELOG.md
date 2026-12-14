@@ -4,6 +4,7 @@
 - fix(Android): align Vulkan and OpenGL ES color output (#112)
 - fix(Android): re-enable Maven Central AAR publishing in release workflow (#113)
 - fix(Android): use real stream indices for track selection （#114）
+- fix(Player): enable custom HLS demuxer （#115）
 
 ## tag 1.1.4
 
