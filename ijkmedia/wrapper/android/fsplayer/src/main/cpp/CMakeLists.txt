@@ -79,8 +79,6 @@ file(GLOB_RECURSE SOURCE_SOUNDTOUCH ${ijkmedia}/ijksoundtouch/*.c)
 # 排除苹果平台专属（.c 的 heic 等）
 list(FILTER SOURCE_SDL EXCLUDE REGEX "/apple/")
 list(FILTER SOURCE_IJKPLAYER EXCLUDE REGEX "/apple/")
-# 排除依赖 ffmpeg 内部头 http.h（安卓预编译 ffmpeg 未导出）的 HLS/segment
-list(FILTER SOURCE_IJKPLAYER EXCLUDE REGEX "ijkhls")
 list(FILTER SOURCE_IJKPLAYER EXCLUDE REGEX "ijksegment")
 
 add_library(fsplayer SHARED ${SOURCE_IJKJ4A} ${SOURCE_SDL} ${SOURCE_IJKPLAYER} ${SOURCE_SOUNDTOUCH})
@@ -126,6 +124,7 @@ set(OPUS_LIB      ${UNI_DIR}/opus/opus-${ARCH}/lib/libopus.a)
 set(UAVS3D_LIB    ${UNI_DIR}/uavs3d/uavs3d-${ARCH}/lib/libuavs3d.a)
 set(XML2_LIB      ${UNI_DIR}/xml2/xml2-${ARCH}/lib/libxml2.a)
 set(BLURAY_LIB    ${UNI_DIR}/bluray/bluray-${ARCH}/lib/libbluray.a)
+set(UDFREAD_LIB   ${UNI_DIR}/udfread/udfread-${ARCH}/lib/libudfread.a)
 # 不链 libdvdnav/libdvdread：它们是 GPL，会把 FFmpeg 从 LGPL 拉成 nonfree；
 # 预编译 product 里也不再有它们（ffconfig 的 auto-detect 只在探测到才启用）
 set(FONTCONFIG_LIB ${UNI_DIR}/fontconfig/fontconfig-${ARCH}/lib/libfontconfig.a)
@@ -157,6 +156,7 @@ target_link_libraries(fsplayer
     ${UAVS3D_LIB}
     ${XML2_LIB}
     ${BLURAY_LIB}
+    ${UDFREAD_LIB}
     ${OPENSSL_SSL}
     ${OPENSSL_CRYPTO}
     ${ASS_LIB}

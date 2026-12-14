@@ -219,5 +219,8 @@ void ijkav_register_all(void)
     FS_REGISTER_PROTOCOL(ijkhttphook);
     /* demuxers */
     FS_REGISTER_DEMUXER(ijklivehook);
+#if IS_FFMPEG_6
+    FS_REGISTER_DEMUXER(ijkplaceholder1); // fs_hls (ijkhls.c)
+#endif
     av_log(NULL, AV_LOG_INFO, "===== custom modules end =====\n");
 }
