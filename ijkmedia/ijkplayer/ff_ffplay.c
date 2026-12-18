@@ -4301,6 +4301,140 @@ static void subtile_update_ic(FFPlayer *ffp, VideoState *is, int *st_index) {
     }
 }
 
+static void handle_seek_req(FFPlayer *ffp)
+{
+    VideoState *is = ffp->is;
+    int64_t seek_target_origin = is->seek_pos;
+    int64_t seek_target = is->seek_pos;
+    double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
+    //当音轨提前时，为了显示视频画面，所以比正常时间点往前偏移 audio_delay
+    if (audio_delay < 0) {
+        seek_target += audio_delay * AV_TIME_BASE;
+        if (seek_target < 0) {
+            seek_target = 0;
+        }
+    }
+    
+    int64_t seek_min = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
+    int64_t seek_max = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
+    // FIXME the +-2 is due to rounding being not done in the correct direction in generation
+    //      of the seek_pos/seek_rel variables
+    
+    /*
+     #111 Fix A: 音视频起止时间戳不对齐时，demuxer 默认按视频(默认)流定位；当目标落在视频流
+     覆盖范围之外（音轨提前开始 / 视频提前结束的区间），视频会被钳到最近关键帧并把音频一起
+     拖偏（表现为 seek 必从视频边界处起播）。因此当视频流不覆盖目标、而音频流覆盖时，改用音频
+     流索引定位，timestamp 需换算到该流 time_base。正常对齐文件视频总是覆盖目标，走默认分支，
+     行为不变。byte seek 不参与。
+     */
+    int seek_stream_index = -1;
+    int64_t seek_ts = seek_target, seek_ts_min = seek_min, seek_ts_max = seek_max;
+    if (!(is->seek_flags & AVSEEK_FLAG_BYTE)
+        && is->audio_st && !ffp_stream_covers_ts(is->video_st, seek_target)
+        && ffp_stream_covers_ts(is->audio_st, seek_target)) {
+        AVRational tb = is->audio_st->time_base;
+        seek_stream_index = is->audio_stream;
+        seek_ts     = av_rescale_q(seek_target, AV_TIME_BASE_Q, tb);
+        seek_ts_min = (seek_min == INT64_MIN) ? INT64_MIN : av_rescale_q(seek_min, AV_TIME_BASE_Q, tb);
+        seek_ts_max = (seek_max == INT64_MAX) ? INT64_MAX : av_rescale_q(seek_max, AV_TIME_BASE_Q, tb);
+        av_log(ffp, AV_LOG_INFO, "FSAVSYNC seek by audio stream %d, target=%0.3f\n",
+               seek_stream_index, seek_target / (double)AV_TIME_BASE);
+    }
+    
+    ffp_toggle_buffering(ffp, 1);
+    //fix after seek audio queue not flush cause wrong sound.
+    SDL_AoutFlushAudio(ffp->aout);
+    ffp_notify_msg3(ffp, FFP_MSG_BUFFERING_UPDATE, 0, 0);
+    int ret = avformat_seek_file(is->ic, seek_stream_index, seek_ts_min, seek_ts, seek_ts_max, is->seek_flags);
+    if (ret < 0) {
+        av_log(NULL, AV_LOG_ERROR,
+               "%s: error while seeking\n", is->ic->url);
+    } else {
+        if (is->audio_stream >= 0)
+            packet_queue_flush(&is->audioq);
+        if (is->video_stream >= 0) {
+            if (ffp->node_vdec) {
+                ffpipenode_flush(ffp->node_vdec);
+            }
+            packet_queue_flush(&is->videoq);
+        }
+        ff_sub_packet_queue_flush(is->ffSub);
+        if (is->seek_flags & AVSEEK_FLAG_BYTE) {
+            set_clock(&is->extclk, NAN, 0);
+        } else {
+            set_clock(&is->extclk, seek_target_origin / (double)AV_TIME_BASE, 0);
+        }
+        
+        is->latest_video_seek_load_serial = is->videoq.serial;
+        is->latest_audio_seek_load_serial = is->audioq.serial;
+        is->latest_seek_load_start_at = av_gettime();
+    }
+    
+    //seek the extra subtitle
+    int sec = (int)fftime_to_seconds(seek_target_origin);
+    float delay = ff_sub_get_delay(is->ffSub);
+    ff_sub_seek_to(is->ffSub, delay, sec);
+    //ff_sub_set_delay(is->ffSub, delay, sec);
+    
+    //seek 后降低水位线，让播放器更快满足条件
+    ffp->dcc.current_high_water_mark_in_ms = ffp->dcc.first_high_water_mark_in_ms;
+    is->seek_req = 0;
+    is->viddec.after_seek_frame = 1;
+    is->queue_attachments_req = 1;
+    is->eof = 0;
+    //completed = 0;
+    SDL_LockMutex(ffp->is->play_mutex);
+    if (ffp->auto_resume) {
+        is->pause_req = 0;
+        if (ffp->packet_buffering)
+            is->buffering_on = 1;
+        ffp->auto_resume = 0;
+        stream_update_pause_l(ffp);
+    }
+    //after seek file,just try force step next video frame.
+    is->step_on_seeking = 1;
+    //if (is->pause_req)
+    //  step_to_next_frame_l(ffp);
+    SDL_UnlockMutex(ffp->is->play_mutex);
+    
+    if (ffp->enable_accurate_seek) {
+        /*
+         pop old audio frames is necessary.
+         when enable accurate seek,video decoder thread waiting until the accurate seek timeout！
+         because the audio is paused,nobody cunsume the samples in sampq,and audio thread is waiting
+         sampq empty condition,can't drop any audio frmame,so video decoder thread wait forever.
+         */
+        frame_queue_flush_old_serial(&is->sampq, is->audioq.serial);
+        is->audio_buf_index = 0;
+        is->audio_buf_size = 0;
+        
+        is->drop_aframe_count = 0;
+        is->drop_vframe_count = 0;
+        is->audio_accurate_seek_drop_diff = 0.0;
+        SDL_LockMutex(is->accurate_seek_mutex);
+        if (is->video_stream >= 0) {
+            is->video_accurate_seek_req = 1;
+        }
+        if (is->audio_stream >= 0) {
+            is->audio_accurate_seek_req = 1;
+        }
+        SDL_CondSignal(is->audio_accurate_seek_cond);
+        SDL_CondSignal(is->video_accurate_seek_cond);
+        SDL_UnlockMutex(is->accurate_seek_mutex);
+    }
+    
+    ffp_notify_msg3(ffp, FFP_MSG_SEEK_COMPLETE, (int)fftime_to_milliseconds(seek_target_origin), ret);
+    ffp_toggle_buffering(ffp, 1);
+    
+    if (is->show_mode != SHOW_MODE_VIDEO) {
+        if (is->viddec.after_seek_frame) {
+            int du = (int)(SDL_GetTickHR() - is->viddec.start_seek_time);
+            is->viddec.after_seek_frame = 0;
+            ffp_notify_msg2(ffp, FFP_MSG_AFTER_SEEK_FIRST_FRAME, du);
+        }
+    }
+}
+
 /* this thread gets the stream from the disk or the network */
 static int read_thread(void *arg)
 {
@@ -4623,137 +4757,12 @@ static int read_thread(void *arg)
             continue;
         }
 #endif
+        
         if (is->seek_req) {
-            int64_t seek_target_origin = is->seek_pos;
-            int64_t seek_target = is->seek_pos;
-            double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
-            //当音轨提前时，为了显示视频画面，所以比正常时间点往前偏移 audio_delay
-            if (audio_delay < 0) {
-                seek_target += audio_delay * AV_TIME_BASE;
-                if (seek_target < 0) {
-                    seek_target = 0;
-                }
-            }
-            
-            int64_t seek_min = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
-            int64_t seek_max = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
-// FIXME the +-2 is due to rounding being not done in the correct direction in generation
-//      of the seek_pos/seek_rel variables
-
-            /*
-             #111 Fix A: 音视频起止时间戳不对齐时，demuxer 默认按视频(默认)流定位；当目标落在视频流
-             覆盖范围之外（音轨提前开始 / 视频提前结束的区间），视频会被钳到最近关键帧并把音频一起
-             拖偏（表现为 seek 必从视频边界处起播）。因此当视频流不覆盖目标、而音频流覆盖时，改用音频
-             流索引定位，timestamp 需换算到该流 time_base。正常对齐文件视频总是覆盖目标，走默认分支，
-             行为不变。byte seek 不参与。
-             */
-            int seek_stream_index = -1;
-            int64_t seek_ts = seek_target, seek_ts_min = seek_min, seek_ts_max = seek_max;
-            if (!(is->seek_flags & AVSEEK_FLAG_BYTE)
-                && is->audio_st && !ffp_stream_covers_ts(is->video_st, seek_target)
-                && ffp_stream_covers_ts(is->audio_st, seek_target)) {
-                AVRational tb = is->audio_st->time_base;
-                seek_stream_index = is->audio_stream;
-                seek_ts     = av_rescale_q(seek_target, AV_TIME_BASE_Q, tb);
-                seek_ts_min = (seek_min == INT64_MIN) ? INT64_MIN : av_rescale_q(seek_min, AV_TIME_BASE_Q, tb);
-                seek_ts_max = (seek_max == INT64_MAX) ? INT64_MAX : av_rescale_q(seek_max, AV_TIME_BASE_Q, tb);
-                av_log(ffp, AV_LOG_INFO, "FSAVSYNC seek by audio stream %d, target=%0.3f\n",
-                       seek_stream_index, seek_target / (double)AV_TIME_BASE);
-            }
-
-            ffp_toggle_buffering(ffp, 1);
-            //fix after seek audio queue not flush cause wrong sound.
-            SDL_AoutFlushAudio(ffp->aout);
-            ffp_notify_msg3(ffp, FFP_MSG_BUFFERING_UPDATE, 0, 0);
-            ret = avformat_seek_file(is->ic, seek_stream_index, seek_ts_min, seek_ts, seek_ts_max, is->seek_flags);
-            if (ret < 0) {
-                av_log(NULL, AV_LOG_ERROR,
-                       "%s: error while seeking\n", is->ic->url);
-            } else {
-                if (is->audio_stream >= 0)
-                    packet_queue_flush(&is->audioq);
-                if (is->video_stream >= 0) {
-                    if (ffp->node_vdec) {
-                        ffpipenode_flush(ffp->node_vdec);
-                    }
-                    packet_queue_flush(&is->videoq);
-                }
-                ff_sub_packet_queue_flush(is->ffSub);
-                if (is->seek_flags & AVSEEK_FLAG_BYTE) {
-                   set_clock(&is->extclk, NAN, 0);
-                } else {
-                   set_clock(&is->extclk, seek_target_origin / (double)AV_TIME_BASE, 0);
-                }
-
-                is->latest_video_seek_load_serial = is->videoq.serial;
-                is->latest_audio_seek_load_serial = is->audioq.serial;
-                is->latest_seek_load_start_at = av_gettime();
-            }
-            
-            //seek the extra subtitle
-            int sec = (int)fftime_to_seconds(seek_target_origin);
-            float delay = ff_sub_get_delay(is->ffSub);
-            ff_sub_seek_to(is->ffSub, delay, sec);
-            //ff_sub_set_delay(is->ffSub, delay, sec);
-            
-            //seek 后降低水位线，让播放器更快满足条件
-            ffp->dcc.current_high_water_mark_in_ms = ffp->dcc.first_high_water_mark_in_ms;
-            is->seek_req = 0;
-            is->viddec.after_seek_frame = 1;
-            is->queue_attachments_req = 1;
-            is->eof = 0;
+            handle_seek_req(ffp);
             completed = 0;
-            SDL_LockMutex(ffp->is->play_mutex);
-            if (ffp->auto_resume) {
-                is->pause_req = 0;
-                if (ffp->packet_buffering)
-                    is->buffering_on = 1;
-                ffp->auto_resume = 0;
-                stream_update_pause_l(ffp);
-            }
-            //after seek file,just try force step next video frame.
-            is->step_on_seeking = 1;
-            //if (is->pause_req)
-              //  step_to_next_frame_l(ffp);
-            SDL_UnlockMutex(ffp->is->play_mutex);
-
-            if (ffp->enable_accurate_seek) {
-                /*
-                 pop old audio frames is necessary.
-                 when enable accurate seek,video decoder thread waiting until the accurate seek timeout！
-                 because the audio is paused,nobody cunsume the samples in sampq,and audio thread is waiting
-                 sampq empty condition,can't drop any audio frmame,so video decoder thread wait forever.
-                 */
-                frame_queue_flush_old_serial(&is->sampq, is->audioq.serial);
-                is->audio_buf_index = 0;
-                is->audio_buf_size = 0;
-                
-                is->drop_aframe_count = 0;
-                is->drop_vframe_count = 0;
-                is->audio_accurate_seek_drop_diff = 0.0;
-                SDL_LockMutex(is->accurate_seek_mutex);
-                if (is->video_stream >= 0) {
-                    is->video_accurate_seek_req = 1;
-                }
-                if (is->audio_stream >= 0) {
-                    is->audio_accurate_seek_req = 1;
-                }
-                SDL_CondSignal(is->audio_accurate_seek_cond);
-                SDL_CondSignal(is->video_accurate_seek_cond);
-                SDL_UnlockMutex(is->accurate_seek_mutex);
-            }
-
-            ffp_notify_msg3(ffp, FFP_MSG_SEEK_COMPLETE, (int)fftime_to_milliseconds(seek_target_origin), ret);
-            ffp_toggle_buffering(ffp, 1);
-            
-            if (is->show_mode != SHOW_MODE_VIDEO) {
-                if (is->viddec.after_seek_frame) {
-                    int du = (int)(SDL_GetTickHR() - is->viddec.start_seek_time);
-                    is->viddec.after_seek_frame = 0;
-                    ffp_notify_msg2(ffp, FFP_MSG_AFTER_SEEK_FIRST_FRAME, du);
-                }
-            }
         }
+        
         if (is->queue_attachments_req) {
             if (is->video_st && (is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
                 if ((ret = av_packet_ref(pkt, &is->video_st->attached_pic)) < 0)
