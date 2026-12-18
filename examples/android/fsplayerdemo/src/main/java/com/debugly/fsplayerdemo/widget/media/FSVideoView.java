@@ -56,6 +56,7 @@ import com.debugly.fsplayer.player.FSTimedText;
 import com.debugly.fsplayer.player.TextureMediaPlayer;
 import com.debugly.fsplayer.player.misc.IMediaDataSource;
 import com.debugly.fsplayer.player.misc.IMediaFormat;
+import com.debugly.fsplayer.player.misc.FSTrackInfo;
 import com.debugly.fsplayer.player.misc.ITrackInfo;
 import com.debugly.fsplayer.player.misc.FSFormat;
 import com.debugly.fsplayerdemo.R;
@@ -1279,16 +1280,23 @@ public class FSVideoView extends FrameLayout implements MediaController.MediaPla
             int index = -1;
             for (ITrackInfo trackInfo : trackInfos) {
                 index++;
+                int streamIdx = index;
+                if (trackInfo instanceof FSTrackInfo) {
+                    int realIdx = ((FSTrackInfo) trackInfo).getStreamIndex();
+                    if (realIdx >= 0) {
+                        streamIdx = realIdx;
+                    }
+                }
 
                 int trackType = trackInfo.getTrackType();
-                if (index == selectedVideoTrack) {
-                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, index) + " " + getContext().getString(R.string.mi__selected_video_track));
-                } else if (index == selectedAudioTrack) {
-                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, index) + " " + getContext().getString(R.string.mi__selected_audio_track));
-                } else if (index == selectedSubtitleTrack) {
-                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, index) + " " + getContext().getString(R.string.mi__selected_subtitle_track));
+                if (streamIdx == selectedVideoTrack) {
+                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, streamIdx) + " " + getContext().getString(R.string.mi__selected_video_track));
+                } else if (streamIdx == selectedAudioTrack) {
+                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, streamIdx) + " " + getContext().getString(R.string.mi__selected_audio_track));
+                } else if (streamIdx == selectedSubtitleTrack) {
+                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, streamIdx) + " " + getContext().getString(R.string.mi__selected_subtitle_track));
                 } else {
-                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, index));
+                    builder.appendSection(getContext().getString(R.string.mi_stream_fmt1, streamIdx));
                 }
                 builder.appendRow2(R.string.mi_type, buildTrackType(trackType));
                 builder.appendRow2(R.string.mi_language, buildLanguage(trackInfo.getLanguage()));

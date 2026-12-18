@@ -24,6 +24,9 @@ public class FSMeta {
     public static final String IJKM_VAL_TYPE__TIMEDTEXT = "timedtext";
     public static final String IJKM_VAL_TYPE__UNKNOWN = "unknown";
     public static final String IJKM_KEY_LANGUAGE = "language";
+    public static final String IJKM_KEY_TITLE = "title";
+    public static final String IJKM_KEY_STREAM_IDX = "stream_idx";
+    public static final String IJKM_KEY_EX_SUBTITLE_URL = "ex_subtile_url";
 
     public static final String IJKM_KEY_CODEC_NAME = "codec_name";
     public static final String IJKM_KEY_CODEC_PROFILE = "codec_profile";
@@ -145,6 +148,7 @@ public class FSMeta {
     public final ArrayList<FSStreamMeta> mStreams = new ArrayList<FSStreamMeta>();
     public FSStreamMeta mVideoStream;
     public FSStreamMeta mAudioStream;
+    public FSStreamMeta mSubtitleStream;
 
     public String getString(String key) {
         return mMediaMeta.getString(key);
@@ -225,10 +229,21 @@ public class FSMeta {
                 continue;
             }
 
-            FSStreamMeta streamMeta = new FSStreamMeta(index);
+            int streamIndex = index;
+            String streamIdxValue = streamBundle.getString(IJKM_KEY_STREAM_IDX);
+            if (!TextUtils.isEmpty(streamIdxValue)) {
+                try {
+                    streamIndex = Integer.parseInt(streamIdxValue);
+                } catch (NumberFormatException ignored) {
+                    // fall back to loop index
+                }
+            }
+
+            FSStreamMeta streamMeta = new FSStreamMeta(streamIndex);
             streamMeta.mMeta = streamBundle;
             streamMeta.mType = streamMeta.getString(IJKM_KEY_TYPE);
             streamMeta.mLanguage = streamMeta.getString(IJKM_KEY_LANGUAGE);
+            streamMeta.mTitle = streamMeta.getString(IJKM_KEY_TITLE);
             if (TextUtils.isEmpty(streamMeta.mType))
                 continue;
 
@@ -262,7 +277,7 @@ public class FSMeta {
                 streamMeta.mChromaLocation = streamMeta
                         .getString(IJKM_KEY_CHROMA_LOCATION);
 
-                if (videoStreamIndex == index) {
+                if (videoStreamIndex == streamIndex) {
                     meta.mVideoStream = streamMeta;
                 }
             } else if (streamMeta.mType.equalsIgnoreCase(IJKM_VAL_TYPE__AUDIO)) {
@@ -271,8 +286,15 @@ public class FSMeta {
                 streamMeta.mChannelLayout = streamMeta
                         .getLong(IJKM_KEY_CHANNEL_LAYOUT);
 
-                if (audioStreamIndex == index) {
+                if (audioStreamIndex == streamIndex) {
                     meta.mAudioStream = streamMeta;
+                }
+            } else if (streamMeta.mType.equalsIgnoreCase(IJKM_VAL_TYPE__TIMEDTEXT)) {
+                streamMeta.mExSubtitleUrl = streamMeta
+                        .getString(IJKM_KEY_EX_SUBTITLE_URL);
+
+                if (subtitleStreamIndex == streamIndex) {
+                    meta.mSubtitleStream = streamMeta;
                 }
             }
             meta.mStreams.add(streamMeta);
@@ -287,6 +309,8 @@ public class FSMeta {
         public final int mIndex;
         public String mType;
         public String mLanguage;
+        public String mTitle;
+        public String mExSubtitleUrl;
 
         // common
         public String mCodecName;

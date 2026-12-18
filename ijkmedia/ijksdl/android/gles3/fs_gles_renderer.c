@@ -4,6 +4,7 @@
  * Zhang Rui, LGPL-2.1-or-later); this is a new ES3 implementation, not ES2 code.
  */
 #include "fs_gles_renderer.h"
+#include "../fs_android_yuv.h"
 #include "libavutil/pixfmt.h"
 #include "libswscale/swscale.h"
 #include <EGL/egl.h>
@@ -883,22 +884,12 @@ static int upload(FSGLESRenderer *r, const AVFrame *f)
 }
 static void color_metadata(FSGLESRenderer *r, const AVFrame *f)
 {
-    float kr = .299f, kb = .114f;
-    if (f->colorspace == AVCOL_SPC_BT709) {
-        kr = .2126f;
-        kb = .0722f;
-    }
-    if (f->colorspace == AVCOL_SPC_BT2020_NCL || f->colorspace == AVCOL_SPC_BT2020_CL) {
-        kr = .2627f;
-        kb = .0593f;
-    }
-    float kg = 1 - kr - kb;
-    float m[9] = {
-        1, 1, 1, 0, -2 * kb * (1 - kb) / kg, 2 * (1 - kb), 2 * (1 - kr), -2 * kr * (1 - kr) / kg,
-        0};
+    float chroma[4];
+    fs_android_yuv_chroma(f->colorspace, chroma);
+    float m[9] = {1, 1, 1, 0, chroma[1], chroma[3], chroma[0], chroma[2], 0};
     memcpy(r->matrix, m, sizeof(m));
     int bits = f->format == AV_PIX_FMT_YUV420P10LE ? 10 : 8,
-        full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+        full = fs_android_yuv_full_range(f);
     float max = bits == 10 ? 1023.f : 255.f, factor = bits == 10 ? 4.f : 1.f;
     r->offset[0] = full ? 0 : -16 * factor / max;
     r->offset[1] = r->offset[2] = -128 * factor / max;

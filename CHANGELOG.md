@@ -1,3 +1,11 @@
+## tag 1.1.5
+
+- fix(Player): correct seek and A/V sync when audio and video stream timestamps are misaligned (#111)
+- fix(Android): align Vulkan and OpenGL ES color output (#112)
+- fix(Android): re-enable Maven Central AAR publishing in release workflow (#113)
+- fix(Android): use real stream indices for track selection （#114）
+- fix(Player): enable custom HLS demuxer （#115）
+
 ## tag 1.1.4
 
 - fix(Apple): correct video range and HDR10 rendering （#5）

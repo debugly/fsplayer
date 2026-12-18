@@ -1760,7 +1760,7 @@ public class AuraTvLivePlayerActivity extends Activity implements SurfaceHolder.
                 FSTrackInfo info = tracks[i];
                 if (info == null || info.getTrackType() != trackType) continue;
                 foundCount++;
-                final int streamIdx = i;
+                final int streamIdx = info.getStreamIndex() >= 0 ? info.getStreamIndex() : i;
                 boolean isSelected = (streamIdx == selectedStream);
                 String title = (isSelected ? "✓ " : "") + typeLabel + " #" + streamIdx + " (" + info.getInfoInline() + ")";
                 TextView trackBtn = TvUiKit.makeActionButton(this, title, isSelected);

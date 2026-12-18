@@ -1,13 +1,13 @@
 #version 310 es
 
 // YUV420P（3 平面纹理，8bit 用 R8_UNORM / 10bit 用 R16_UNORM）-> RGB
-// SDR 走原来的 BT.601 full-range；HDR(BT.2020) 走 iOS 的色调映射/直显通路。
+// 矩阵和采样范围由当前帧决定，HDR 再进行色调映射或直显。
 
 precision highp float;
 
-layout(binding = 1) uniform sampler2D yTex;
-layout(binding = 2) uniform sampler2D uTex;
-layout(binding = 3) uniform sampler2D vTex;
+layout(binding = 1) uniform highp sampler2D yTex;
+layout(binding = 2) uniform highp sampler2D uTex;
+layout(binding = 3) uniform highp sampler2D vTex;
 
 #include "hdr_common.glsl"
 
@@ -16,7 +16,8 @@ layout(binding = 3) uniform sampler2D vTex;
 layout(push_constant) uniform PicturePush {
     layout(offset = 48) vec4 adjust;   // (brightness, saturation, contrast, on)
     layout(offset = 64) vec4 hdr;      // (hdrContent, hdrDisplay, transferFunc, bits)
-                                       // bits: 1 = 10bit 输入，2 = full range（iOS 的 offset 规则）
+                                       // bits: 1 = 10bit 输入，2 = full range
+    layout(offset = 80) vec4 chroma;   // (R*Cr, G*Cb, G*Cr, B*Cb) 系数
 } cp;
 
 layout(location = 0) in vec2 vUV;
@@ -39,34 +40,26 @@ vec3 rgb_adjust(vec3 rgb, vec4 a)
 
 void main()
 {
-    float y = texture(yTex, vUV).r;
-    float u = texture(uTex, vUV).r;
-    float v = texture(vTex, vUV).r;
+    vec3 yuv = vec3(texture(yTex, vUV).r, texture(uTex, vUV).r, texture(vTex, vUV).r);
 
     int bits = int(cp.hdr.w + 0.5);      // bit0 = 10bit 输入，bit1 = full range
     bool is10bit   = (bits & 1) != 0;
     bool fullRange = (bits & 2) != 0;
 
-    vec3 rgb;
+    // R16_UNORM 的 10 位码值左对齐，采样后恢复原始码值。
+    float maxCode = is10bit ? 1023.0 : 255.0;
+    float factor = is10bit ? 4.0 : 1.0;
+    yuv = yuv * (is10bit ? 65535.0 / 64.0 : 255.0) -
+          vec3(fullRange ? 0.0 : 16.0, 128.0, 128.0) * factor;
+    yuv /= fullRange ? vec3(maxCode) : vec3(219.0, 224.0, 224.0) * factor;
+
+    vec3 rgb = yuv.xxx + vec3(cp.chroma.x * yuv.z,
+                             cp.chroma.y * yuv.y + cp.chroma.z * yuv.z,
+                             cp.chroma.w * yuv.y);
     if (cp.hdr.x > 0.5) {
-        // HDR：矩阵和偏移都对齐 iOS（8bit 归一化的 16/255 偏移，10bit 也一样，差异 <0.2%）
-        float oy = fullRange ? 0.0 : (-16.0 / 255.0);
-        vec3 t = vec3(y + oy, u - 0.5, v - 0.5);
-        rgb = vec3(1.164384 * t.x + 0.0      * t.y + 1.67867 * t.z,
-                   1.164384 * t.x - 0.187326 * t.y - 0.65042 * t.z,
-                   1.164384 * t.x + 2.14177  * t.y + 0.0     * t.z);
         int tf = int(cp.hdr.z + 0.5);
+        rgb = max(rgb, vec3(0.0));
         rgb = (cp.hdr.y > 0.5) ? hdr_direct(rgb, tf) : hdr2sdr(rgb, tf);
-    } else {
-        // SDR：沿用原来的 full-range BT.601 近似；10bit 输入先按范围归一化到 8bit 口径
-        if (is10bit && !fullRange) {
-            y = clamp((y * 1023.0 - 64.0) / 876.0, 0.0, 1.0);
-            u = clamp((u * 1023.0 - 512.0) / 896.0 + 0.5, 0.0, 1.0);
-            v = clamp((v * 1023.0 - 512.0) / 896.0 + 0.5, 0.0, 1.0);
-        }
-        rgb = vec3(y + 1.402   * (v - 0.5),
-                   y - 0.344136 * (u - 0.5) - 0.714136 * (v - 0.5),
-                   y + 1.772   * (u - 0.5));
     }
 
     outColor = vec4(rgb_adjust(rgb, cp.adjust), 1.0);

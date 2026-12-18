@@ -33,6 +33,7 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
+import com.debugly.fsplayer.player.misc.FSTrackInfo;
 import com.debugly.fsplayer.player.misc.ITrackInfo;
 import com.debugly.fsplayerdemo.R;
 
@@ -69,12 +70,16 @@ public class TracksFragment extends Fragment {
             int selectedVideoTrack = trackHolder.getSelectedTrack(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
             int selectedAudioTrack = trackHolder.getSelectedTrack(ITrackInfo.MEDIA_TRACK_TYPE_AUDIO);
             int selectedSubtitleTrack = trackHolder.getSelectedTrack(ITrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT);
-            if (selectedVideoTrack >= 0)
-                mTrackListView.setItemChecked(selectedVideoTrack, true);
-            if (selectedAudioTrack >= 0)
-                mTrackListView.setItemChecked(selectedAudioTrack, true);
-            if (selectedSubtitleTrack >= 0)
-                mTrackListView.setItemChecked(selectedSubtitleTrack, true);
+            for (int i = 0; i < mAdapter.getCount(); ++i) {
+                TrackItem item = mAdapter.getItem(i);
+                if (item == null)
+                    continue;
+                if (item.mIndex == selectedVideoTrack
+                        || item.mIndex == selectedAudioTrack
+                        || item.mIndex == selectedSubtitleTrack) {
+                    mTrackListView.setItemChecked(i, true);
+                }
+            }
 
             mTrackListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                 @Override
@@ -142,6 +147,12 @@ public class TracksFragment extends Fragment {
             if (mTrackInfos != null) {
                 for(ITrackInfo trackInfo: mTrackInfos) {
                     int index = getCount();
+                    if (trackInfo instanceof FSTrackInfo) {
+                        int streamIdx = ((FSTrackInfo) trackInfo).getStreamIndex();
+                        if (streamIdx >= 0) {
+                            index = streamIdx;
+                        }
+                    }
                     TrackItem item = new TrackItem(index, trackInfo);
                     add(item);
                 }

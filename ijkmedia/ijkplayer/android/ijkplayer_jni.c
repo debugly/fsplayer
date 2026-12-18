@@ -650,6 +650,11 @@ FSPlayer_getMediaMeta(JNIEnv *env, jobject thiz)
     for (size_t i = 0; i < count; ++i) {
         IjkMediaMeta *streamRawMeta = ijkmeta_get_child_l(meta, i);
         if (streamRawMeta) {
+            const char *type = ijkmeta_get_string_l(streamRawMeta, FSM_KEY_TYPE);
+            if (type && 0 == strcmp(type, FSM_VAL_TYPE__CHAPTER)) {
+                continue;
+            }
+
             jstream_bundle = J4AC_Bundle__Bundle(env);
             if (J4A_ExceptionCheck__throwAny(env)) {
                 goto LABEL_RETURN;
@@ -657,7 +662,6 @@ FSPlayer_getMediaMeta(JNIEnv *env, jobject thiz)
 
             fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_TYPE,     FSM_VAL_TYPE__UNKNOWN);
             fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_LANGUAGE, NULL);
-            const char *type = ijkmeta_get_string_l(streamRawMeta, FSM_KEY_TYPE);
             if (type) {
                 fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_CODEC_NAME, NULL );
                 fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_CODEC_PROFILE, NULL );
@@ -666,6 +670,7 @@ FSPlayer_getMediaMeta(JNIEnv *env, jobject thiz)
                 fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_CODEC_PIXEL_FORMAT, NULL );
                 fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_BITRATE, NULL );
                 fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_CODEC_PROFILE_ID, NULL );
+                fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_STREAM_IDX, NULL );
 
                 if (0 == strcmp(type, FSM_VAL_TYPE__VIDEO)) {
                     fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_WIDTH, NULL );
@@ -684,6 +689,11 @@ FSPlayer_getMediaMeta(JNIEnv *env, jobject thiz)
                     fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_DESCRIBE, NULL );
                 } else if (0 == strcmp(type, FSM_VAL_TYPE__AUDIO)) {
                     fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_SAMPLE_RATE, NULL );
+                    fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_DESCRIBE, NULL );
+                    fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_TITLE, NULL );
+                } else if (0 == strcmp(type, FSM_VAL_TYPE__TIMEDTEXT)) {
+                    fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_TITLE, NULL );
+                    fillMetaInternal(env, jstream_bundle, streamRawMeta, FSM_KEY_EX_SUBTITLE_URL, NULL );
                 }
                 J4AC_ArrayList__add(env, jarray_list, jstream_bundle);
                 if (J4A_ExceptionCheck__throwAny(env)) {
@@ -962,6 +972,14 @@ static void message_loop_n(JNIEnv *env, IjkMediaPlayer *mp)
         case FFP_MSG_PLAYBACK_STATE_CHANGED:
             MPTRACE("FFP_MSG_PLAYBACK_STATE_CHANGED: %d\n", msg.arg1);
             post_event(env, weak_thiz, MEDIA_INFO, MEDIA_INFO_PLAYBACK_STATE_CHANGED, msg.arg1);
+            break;
+        case FFP_MSG_SELECTED_STREAM_CHANGED:
+            MPTRACE("FFP_MSG_SELECTED_STREAM_CHANGED:\n");
+            post_event(env, weak_thiz, MEDIA_INFO, MEDIA_INFO_SELECTED_STREAM_CHANGED, 0);
+            break;
+        case FFP_MSG_SELECTING_STREAM_FAILED:
+            MPTRACE("FFP_MSG_SELECTING_STREAM_FAILED: target=%d, pre=%d\n", msg.arg1, msg.arg2);
+            post_event(env, weak_thiz, MEDIA_INFO, MEDIA_INFO_SELECTING_STREAM_FAILED, msg.arg1);
             break;
         case FFP_MSG_VIDEO_SEEK_RENDERING_START:
             MPTRACE("FFP_MSG_VIDEO_SEEK_RENDERING_START:\n");

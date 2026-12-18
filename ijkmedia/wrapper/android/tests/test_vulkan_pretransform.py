@@ -805,6 +805,12 @@ def main():
             "{ (void)p; (void)t; (void)f; return 0; }\n"
         )
         (inc / "libavutil").mkdir()
+        (inc / "libavutil/intreadwrite.h").write_text(
+            "#pragma once\n"
+            "#define AV_RL16(p) ((p)[0] | ((p)[1] << 8))\n"
+            "#define AV_WL16(p, v) do { unsigned value = (v); (p)[0] = (uint8_t)value; "
+            "(p)[1] = (uint8_t)(value >> 8); } while (0)\n"
+        )
         (inc / "libavutil/pixfmt.h").write_text(
             "#pragma once\n"
             "enum AVPixelFormat {\n"
@@ -813,7 +819,9 @@ def main():
             "    AV_PIX_FMT_YUV420P10LE = 64,\n"
             "    AV_PIX_FMT_MEDIACODEC = 165,\n"
             "};\n"
-            "enum AVColorSpace { AVCOL_SPC_BT2020_NCL = 9, AVCOL_SPC_BT2020_CL = 10 };\n"
+            "enum AVColorSpace { AVCOL_SPC_BT709 = 1, AVCOL_SPC_BT470BG = 5, "
+            "AVCOL_SPC_SMPTE170M = 6, AVCOL_SPC_BT2020_NCL = 9, "
+            "AVCOL_SPC_BT2020_CL = 10 };\n"
             "enum AVColorRange { AVCOL_RANGE_UNSPECIFIED = 0, AVCOL_RANGE_MPEG = 1, AVCOL_RANGE_JPEG = 2 };\n"
             "enum AVColorTransferCharacteristic { AVCOL_TRC_SMPTE2084 = 16, AVCOL_TRC_ARIB_STD_B67 = 18 };\n"
         )

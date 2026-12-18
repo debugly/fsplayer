@@ -33,6 +33,27 @@ public class FSTrackInfo implements ITrackInfo {
         mStreamMeta = streamMeta;
     }
 
+    public FSMeta.FSStreamMeta getStreamMeta() {
+        return mStreamMeta;
+    }
+
+    /**
+     * Real native stream index (e.g. 0..N-1 for embedded streams, 1000+ for
+     * external subtitles). Pass this index to {@code selectTrack} /
+     * {@code deselectTrack} and compare it with {@code getSelectedTrack}.
+     */
+    public int getStreamIndex() {
+        return mStreamMeta != null ? mStreamMeta.mIndex : -1;
+    }
+
+    public String getTitle() {
+        return mStreamMeta != null ? mStreamMeta.mTitle : null;
+    }
+
+    public String getExSubtitleUrl() {
+        return mStreamMeta != null ? mStreamMeta.mExSubtitleUrl : null;
+    }
+
     @Override
     public IMediaFormat getFormat() {
         return new FSFormat(mStreamMeta);
@@ -84,8 +105,14 @@ public class FSTrackInfo implements ITrackInfo {
                 break;
             case MEDIA_TRACK_TYPE_TIMEDTEXT:
                 out.append("TIMEDTEXT");
-                out.append(", ");
-                out.append(mStreamMeta.mLanguage);
+                if (!TextUtils.isEmpty(mStreamMeta.mTitle)) {
+                    out.append(", ");
+                    out.append(mStreamMeta.mTitle);
+                }
+                if (!TextUtils.isEmpty(mStreamMeta.mLanguage)) {
+                    out.append(", ");
+                    out.append(mStreamMeta.mLanguage);
+                }
                 break;
             case MEDIA_TRACK_TYPE_SUBTITLE:
                 out.append("SUBTITLE");

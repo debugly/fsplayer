@@ -149,6 +149,10 @@ enum media_info_type {
     MEDIA_INFO_VIDEO_DECODER_OPEN     = 10011,
     /* 对应 FFP_MSG_PLAYBACK_STATE_CHANGED，arg2 为 MP_STATE_* */
     MEDIA_INFO_PLAYBACK_STATE_CHANGED = 10012,
+    /* 对应 FFP_MSG_SELECTED_STREAM_CHANGED，流切换或外挂字幕变更 */
+    MEDIA_INFO_SELECTED_STREAM_CHANGED = 10013,
+    /* 对应 FFP_MSG_SELECTING_STREAM_FAILED，arg2 为目标流索引 */
+    MEDIA_INFO_SELECTING_STREAM_FAILED = 10014,
 };
 
 typedef struct ijkmp_mediacodecinfo_context

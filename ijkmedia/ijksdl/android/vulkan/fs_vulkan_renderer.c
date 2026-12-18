@@ -36,10 +36,12 @@
 #include "libavutil/pixfmt.h"
 #include "libavutil/pixdesc.h"
 #include "libavutil/imgutils.h"
+#include "libavutil/intreadwrite.h"
 #include "libavcodec/mediacodec.h"
 #include "libswscale/swscale.h"
 
 #include "ijksdl/ijksdl_log.h"
+#include "ijksdl/android/fs_android_yuv.h"
 #include "ijksdl/android/ijksdl_android_image_reader.h"
 
 /* 预编译的 SPIR-V 字节码 */
@@ -67,6 +69,13 @@ typedef void (VKAPI_PTR *PFN_vkDestroySamplerYcbcrConversion_t)(
     VkDevice, VkSamplerYcbcrConversion, const VkAllocationCallbacks *);
 
 #define MAX_FRAMES_IN_FLIGHT 2
+
+/* Matches PicturePush in the fragment shaders, starting at offset 48. */
+typedef struct {
+    float adjust[4];
+    float hdr[4];
+    float chroma[4]; /* Only used by the software YUV pipeline. */
+} FSVulkanPicturePush;
 
 /* 全屏四边形：pos(x,y) + uv(u,v)，Vulkan NDC Y 向下 */
 typedef struct {
@@ -171,6 +180,8 @@ struct FSVulkanRenderer {
     int            mc_w;
     int            mc_h;
     uint64_t       mc_external_format;
+    VkSamplerYcbcrModelConversion mc_model;
+    VkSamplerYcbcrRange           mc_range;
 
     /* ---- 字幕叠加层（SDL_GPU 产出的纹理，由 vout 每帧塞进来）---- */
     FSVulkanContext       ctx;                /* 暴露给 SDL_GPU 层的设备上下文 */
@@ -248,11 +259,12 @@ struct FSVulkanRenderer {
     int tex10bit;            /* 视频纹理是 R16_UNORM（10bit 输入）还是 R8_UNORM */
     int hdr_content;         /* 当前帧是 BT.2020（iOS 判定 HDR 的唯一依据）*/
     int hdr_transfer;        /* 0 线性 / 1 PQ / 2 HLG，和 iOS FSColorTransferFunc 一致 */
-    int hdr_full_range;      /* 帧的 color_range 是 full */
+    int yuv_full_range;
+    float yuv_chroma[4];
     int hdr_display;         /* 直显 HDR（= 内容 HDR && 允许 && 屏支持）*/
     int allow_hdr_display;   /* iOS 的 allowHDRDirectDisplay，默认允许 */
     int display_hdr_support; /* 当前 swapchain 能否直接输出 HDR（8bit UNORM 时为 0）*/
-    int display_transfer;    /* 用于设定swapchain的ColorTransfer 0 线性 / 1 PQ / 2 HLG */
+    int display_transfer;    /* swapchain 传输函数：0 SDR / 1 PQ / 2 HLG */
 
     /* ---- 快照 ---- */
     volatile int   snapshot_type;      /* -1 = 没有请求 */
@@ -651,7 +663,7 @@ static VkResult create_surface_swapchain(FSVulkanRenderer *r)
         if(r->display_transfer == 0) {
             if ((formats[i].format == VK_FORMAT_R8G8B8A8_UNORM ||
                 formats[i].format == VK_FORMAT_B8G8R8A8_UNORM) &&
-                formats[i].colorSpace == VK_COLOR_SPACE_BT709_LINEAR_EXT) {
+                formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
                 chosen = formats[i];
                 break;
             }
@@ -876,9 +888,7 @@ static VkResult build_graphics_pipeline(FSVulkanRenderer *r, const unsigned char
 
 static VkResult create_pipeline(FSVulkanRenderer *r)
 {
-    /* push constant：顶点侧 rect(4) + uvmat(4) + posmat(4) 做缩放/letterbox/旋转；
-       片元侧再接一段色彩调整（brightness, saturation, contrast, on），
-       两段范围不能重叠，所以后者从 offset 48 开始。 */
+    /* 顶点参数占前 48 字节，片元参数紧接其后。 */
     VkPushConstantRange pcr[2] = {
         {
             .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
@@ -888,7 +898,7 @@ static VkResult create_pipeline(FSVulkanRenderer *r)
         {
             .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             .offset = sizeof(float) * 12,
-            .size = sizeof(float) * 8,   /* 色彩调整 + HDR 参数 */
+            .size = sizeof(FSVulkanPicturePush),
         },
     };
     VkPipelineLayoutCreateInfo pli = {
@@ -1042,7 +1052,7 @@ static VkResult ensure_yuv_textures(FSVulkanRenderer *r, int w, int h, int is10b
     r->tex_h = h;
     r->tex10bit = is10bit;
 
-    /* 10bit（HDR/10bit SDR）用 R16_UNORM，采样值仍然是 [0,1] 归一的码值 */
+    /* 10bit 码值左对齐到 R16_UNORM，避免滤波器在纹理量程底端损失精度。 */
     VkFormat plane_fmt = is10bit ? VK_FORMAT_R16_UNORM : VK_FORMAT_R8_UNORM;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
@@ -1079,6 +1089,23 @@ static VkResult ensure_yuv_textures(FSVulkanRenderer *r, int w, int h, int is10b
     return VK_SUCCESS;
 }
 
+static void copy_yuv_plane(uint8_t *dst, int dst_stride, const uint8_t *src,
+                           int src_stride, int width, int height, int bpp)
+{
+    if (bpp == 1) {
+        av_image_copy_plane(dst, dst_stride, src, src_stride, width, height);
+        return;
+    }
+
+    for (int row = 0; row < height; row++) {
+        uint8_t *dst_row = dst + (ptrdiff_t)row * dst_stride;
+        const uint8_t *src_row = src + (ptrdiff_t)row * src_stride;
+        for (int x = 0; x < width; x++) {
+            AV_WL16(dst_row + x * 2, AV_RL16(src_row + x * 2) << 6);
+        }
+    }
+}
+
 /*
  * 把 YUV420P（bpp=1，8bit）或 YUV420P10LE（bpp=2，10bit）上传到三个平面纹理。
  * 注意 VkBufferImageCopy.bufferRowLength 的单位是**纹素**，所以 10bit 要除以 2。
@@ -1111,10 +1138,10 @@ static VkResult upload_yuv420p(FSVulkanRenderer *r, const uint8_t *y, int y_stri
     void *data;
     vkMapMemory(r->device, r->staging_mem, 0, total, 0, &data);
     uint8_t *dst = (uint8_t *)data;
-    int chroma_row = ((w + 1) / 2) * bpp;
-    av_image_copy_plane(dst, y_pitch, y, y_stride, w * bpp, h);
-    av_image_copy_plane(dst + y_size, u_pitch, u, u_stride, chroma_row, chroma_h);
-    av_image_copy_plane(dst + y_size + u_size, v_pitch, v, v_stride, chroma_row, chroma_h);
+    int chroma_w = (w + 1) / 2;
+    copy_yuv_plane(dst, y_pitch, y, y_stride, w, h, bpp);
+    copy_yuv_plane(dst + y_size, u_pitch, u, u_stride, chroma_w, chroma_h, bpp);
+    copy_yuv_plane(dst + y_size + u_size, v_pitch, v, v_stride, chroma_w, chroma_h, bpp);
     vkUnmapMemory(r->device, r->staging_mem);
 
     /*
@@ -1540,7 +1567,6 @@ FSVulkanRenderer *fs_vulkan_renderer_create(void)
     r->hdr_content = 0;
     r->hdr_transfer = 0;
     r->display_transfer = 0;
-    r->hdr_full_range = 0;
     r->hdr_display = 0;
     r->allow_hdr_display = 1;   /* iOS 的默认值是 YES */
     r->display_hdr_support = 0; /* swapchain 是 8bit UNORM，直接输出 HDR 需要 10bit/浮点交换链 */
@@ -1654,6 +1680,20 @@ static int ensure_yuv420p(FSVulkanRenderer *r, const AVFrame *frame,
 /* 背景模糊 + 合成（实现在文件后面，主 pass / 快照 pass 都要用） */
 static void background_prepare(FSVulkanRenderer *r);
 static void draw_background(FSVulkanRenderer *r, int apply_pre_transform);
+
+static void push_picture_color(FSVulkanRenderer *r, VkPipelineLayout layout)
+{
+    FSVulkanPicturePush pc = {
+        .adjust = {r->color_brightness, r->color_saturation, r->color_contrast,
+                   r->color_adjust_on ? 1.0f : 0.0f},
+        .hdr = {r->hdr_content ? 1.0f : 0.0f, r->hdr_display ? 1.0f : 0.0f,
+                (float)r->hdr_transfer,
+                (float)((r->tex10bit ? 1 : 0) | (r->yuv_full_range ? 2 : 0))},
+    };
+    memcpy(pc.chroma, r->yuv_chroma, sizeof(pc.chroma));
+    vkCmdPushConstants(r->command_buffer, layout, VK_SHADER_STAGE_FRAGMENT_BIT,
+                       sizeof(float) * 12, sizeof(pc), &pc);
+}
 
 /* ------------------------------------------------------------------------- */
 /* 快照：把当前帧离屏重画一次并回读成 RGBA                                        */
@@ -1818,15 +1858,6 @@ static void record_snapshot_pass(FSVulkanRenderer *r)
     memcpy(pc,     rect,   sizeof(rect));
     memcpy(pc + 4, uvmat,  sizeof(uvmat));
     memcpy(pc + 8, posmat, sizeof(posmat));
-    /* 快照和屏幕用的是同一条管线，色彩参数也得重新 push（否则读到未定义值） */
-    /* 片元侧：色彩调整 + HDR 参数（hdrContent, hdrDisplay, transferFunc, bits）*/
-    float color_pc[8] = { r->color_brightness, r->color_saturation,
-                          r->color_contrast, r->color_adjust_on ? 1.0f : 0.0f,
-                          r->hdr_content ? 1.0f : 0.0f,
-                          r->hdr_display ? 1.0f : 0.0f,
-                          (float)r->hdr_transfer,
-                          (float)((r->tex10bit ? 1 : 0) | (r->hdr_full_range ? 2 : 0)) };
-
     VkDeviceSize off = 0;
 
     /* 屏幕所见类型要连模糊背景一起截（iOS 的 _snapshotScreen 也是这样） */
@@ -1839,8 +1870,7 @@ static void record_snapshot_pass(FSVulkanRenderer *r)
     vkCmdBindVertexBuffers(r->command_buffer, 0, 1, &r->vertex_buffer, &off);
     vkCmdPushConstants(r->command_buffer, r->last_layout, VK_SHADER_STAGE_VERTEX_BIT,
                        0, sizeof(pc), pc);
-    vkCmdPushConstants(r->command_buffer, r->last_layout, VK_SHADER_STAGE_FRAGMENT_BIT,
-                       sizeof(pc), sizeof(color_pc), color_pc);
+    push_picture_color(r, r->last_layout);
     vkCmdDraw(r->command_buffer, 6, 1, 0, 0);
 
     if (with_sub && r->sub_overlay && r->sub_pipeline && !r->sub_desc_pending) {
@@ -2730,15 +2760,6 @@ static int draw_and_present(FSVulkanRenderer *r, VkPipeline pipeline,
     memcpy(pc + 4, r->video_uvmat,  sizeof(r->video_uvmat));
     apply_pre_transform_mat2(r->pre_transform, r->video_posmat, pc + 8);
 
-    /* 片元侧的色彩调整（亮度/饱和度/对比度/开关），和 iOS 的 rgb_adjust 同参 */
-    /* 片元侧：色彩调整 + HDR 参数（hdrContent, hdrDisplay, transferFunc, bits）*/
-    float color_pc[8] = { r->color_brightness, r->color_saturation,
-                          r->color_contrast, r->color_adjust_on ? 1.0f : 0.0f,
-                          r->hdr_content ? 1.0f : 0.0f,
-                          r->hdr_display ? 1.0f : 0.0f,
-                          (float)r->hdr_transfer,
-                          (float)((r->tex10bit ? 1 : 0) | (r->hdr_full_range ? 2 : 0)) };
-
     /* pipeline 为空 = 只有字幕（例如音频轨在放、视频帧已被清掉） */
     if (pipeline != VK_NULL_HANDLE) {
         vkCmdBindPipeline(r->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -2748,8 +2769,7 @@ static int draw_and_present(FSVulkanRenderer *r, VkPipeline pipeline,
         vkCmdBindVertexBuffers(r->command_buffer, 0, 1, &r->vertex_buffer, &offsets);
         vkCmdPushConstants(r->command_buffer, layout, VK_SHADER_STAGE_VERTEX_BIT,
                            0, sizeof(pc), pc);
-        vkCmdPushConstants(r->command_buffer, layout, VK_SHADER_STAGE_FRAGMENT_BIT,
-                           sizeof(pc), sizeof(color_pc), color_pc);
+        push_picture_color(r, layout);
         vkCmdDraw(r->command_buffer, 6, 1, 0, 0);
     }
 
@@ -2828,6 +2848,11 @@ static void destroy_mc_resources(FSVulkanRenderer *r)
     if (!r->device)
         return;
 
+    if (r->mc_pipeline && r->last_pipeline == r->mc_pipeline) {
+        r->last_pipeline = VK_NULL_HANDLE;
+        r->last_layout = VK_NULL_HANDLE;
+        r->last_desc_set = VK_NULL_HANDLE;
+    }
     destroy_mc_image(r);
 
     if (r->mc_pipeline)        { vkDestroyPipeline(r->device, r->mc_pipeline, NULL);               r->mc_pipeline = VK_NULL_HANDLE; }
@@ -2845,11 +2870,12 @@ static void destroy_mc_resources(FSVulkanRenderer *r)
 
 /*
  * 依据 AHardwareBuffer 的实际格式建立 YCbCr 转换 / 采样器 / descriptor /
- * 渲染管线。转换以不可变采样器绑定在 descriptor set layout 上，因此外部格式
- * 变化时必须整体重建（实际上一路视频只会发生一次）。
+ * 渲染管线。转换以不可变采样器绑定在 descriptor set layout 上，因此外部格式、
+ * 色彩矩阵或范围变化时必须重建。
  */
 static VkResult create_mc_pipeline(FSVulkanRenderer *r,
-                                   const VkAndroidHardwareBufferFormatPropertiesANDROID *fmt)
+                                   const VkAndroidHardwareBufferFormatPropertiesANDROID *fmt,
+                                   VkSamplerYcbcrModelConversion model, VkSamplerYcbcrRange range)
 {
     destroy_mc_resources(r);
 
@@ -2861,8 +2887,8 @@ static VkResult create_mc_pipeline(FSVulkanRenderer *r,
         .sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
         .pNext = &ext_fmt,
         .format = VK_FORMAT_UNDEFINED,
-        .ycbcrModel = fmt->suggestedYcbcrModel,
-        .ycbcrRange = fmt->suggestedYcbcrRange,
+        .ycbcrModel = model,
+        .ycbcrRange = range,
         .xChromaOffset = fmt->suggestedXChromaOffset,
         .yChromaOffset = fmt->suggestedYChromaOffset,
         .chromaFilter = VK_FILTER_LINEAR,
@@ -2934,7 +2960,7 @@ static VkResult create_mc_pipeline(FSVulkanRenderer *r,
         {
             .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             .offset = sizeof(float) * 12,
-            .size = sizeof(float) * 8,   /* 色彩调整 + HDR 参数 */
+            .size = sizeof(FSVulkanPicturePush),
         },
     };
     VkPipelineLayoutCreateInfo pli = {
@@ -2950,9 +2976,10 @@ static VkResult create_mc_pipeline(FSVulkanRenderer *r,
         return VK_ERROR_INITIALIZATION_FAILED;
 
     r->mc_external_format = fmt->externalFormat;
+    r->mc_model = model;
+    r->mc_range = range;
     ALOGI("FSVulkanRenderer: mc pipeline ready externalFormat=0x%llx model=%d range=%d\n",
-          (unsigned long long) fmt->externalFormat, (int) fmt->suggestedYcbcrModel,
-          (int) fmt->suggestedYcbcrRange);
+          (unsigned long long) fmt->externalFormat, (int) model, (int) range);
     return VK_SUCCESS;
 }
 
@@ -3255,8 +3282,34 @@ static int display_mc_frame(FSVulkanRenderer *r, const AVFrame *frame)
         return -1;
     }
 
-    if (!r->mc_pipeline || r->mc_external_format != fmt_props.externalFormat) {
-        if (create_mc_pipeline(r, &fmt_props) != VK_SUCCESS) {
+    VkSamplerYcbcrModelConversion model = fmt_props.suggestedYcbcrModel;
+    VkSamplerYcbcrRange range = fmt_props.suggestedYcbcrRange;
+    /* The buffer format only suggests defaults. The decoded frame describes
+     * the actual YUV samples, even when the external format stays the same. */
+    if (model != VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY) {
+        switch (frame->colorspace) {
+        case AVCOL_SPC_BT709:
+            model = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+            break;
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:
+            model = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
+            break;
+        case AVCOL_SPC_BT2020_NCL:
+            model = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020;
+            break;
+        default:
+            break;
+        }
+        if (frame->color_range == AVCOL_RANGE_MPEG)
+            range = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+        else if (frame->color_range == AVCOL_RANGE_JPEG)
+            range = VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
+    }
+
+    if (!r->mc_pipeline || r->mc_external_format != fmt_props.externalFormat ||
+        r->mc_model != model || r->mc_range != range) {
+        if (create_mc_pipeline(r, &fmt_props, model, range) != VK_SUCCESS) {
             SDL_AndroidImageReader_releaseImage(r->mc_reader);
             return -1;
         }
@@ -3444,8 +3497,8 @@ int fs_vulkan_renderer_display(FSVulkanRenderer *r, const AVFrame *frame,
      */
     r->hdr_content = (frame->colorspace == AVCOL_SPC_BT2020_NCL ||
                       frame->colorspace == AVCOL_SPC_BT2020_CL) ? 1 : 0;
-    r->hdr_full_range = frame->color_range == AVCOL_RANGE_JPEG ||
-                        (frame->color_range == AVCOL_RANGE_UNSPECIFIED && frame->format == AV_PIX_FMT_YUVJ420P);
+    r->yuv_full_range = fs_android_yuv_full_range(frame);
+    fs_android_yuv_chroma(frame->colorspace, r->yuv_chroma);
     if (frame->color_trc == AVCOL_TRC_SMPTE2084) {
         r->hdr_transfer = 1;                 /* PQ */
     } else if (frame->color_trc == AVCOL_TRC_ARIB_STD_B67) {
