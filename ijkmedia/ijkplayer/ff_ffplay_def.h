@@ -630,6 +630,7 @@ typedef struct FFPlayer {
 
     int enable_accurate_seek;
     int accurate_seek_timeout;
+    int seek_in_buffer;
     int mediacodec_sync;
     int skip_calc_frame_rate;
     int async_init_decoder;
@@ -742,6 +743,7 @@ inline static void ffp_reset_internal(FFPlayer *ffp)
     ffp->sync_av_start          = 1;
     ffp->enable_accurate_seek   = 0;
     ffp->accurate_seek_timeout  = MAX_ACCURATE_SEEK_TIMEOUT;
+    ffp->seek_in_buffer         = 1;
 
     ffp->playable_duration_ms           = 0;
 

@@ -4301,6 +4301,74 @@ static void subtile_update_ic(FFPlayer *ffp, VideoState *is, int *st_index) {
     }
 }
 
+/*
+ seek 目标落在已缓冲的 packet 范围内时，直接丢弃目标之前的 packet 并复用后面的缓冲，
+ 不再 avformat_seek_file + 清空队列重新读取。
+ - 视频：从队列中最后一个 pts <= 目标的关键帧开始保留（等同 AVSEEK_FLAG_BACKWARD 的落点）；
+ - 音频：对齐到视频关键帧的时间点（无视频时对齐到目标），与 demuxer 定位后的交错位置一致；
+ - 两条队列都满足才复用，否则回退到普通 seek；整个检查+裁剪过程同时持有两条队列的锁，
+   避免解码线程在其间取走 packet 导致下标失效（锁顺序 audioq -> videoq，仅此处同时持有两把锁）。
+ 保留的 packet 被归入新 serial，解码器/帧队列/时钟的后续处理与普通 seek 完全一致。
+ 返回 1 表示已复用缓冲完成 seek。
+ */
+static int seek_in_buffer(FFPlayer *ffp, int64_t seek_target)
+{
+    VideoState *is = ffp->is;
+
+    if (!ffp->seek_in_buffer || is->realtime || (is->seek_flags & AVSEEK_FLAG_BYTE))
+        return 0;
+#if IS_TILEGRID_HEIC_ENABLED
+    if (is->ic->nb_stream_groups > 0)
+        return 0;
+#endif
+
+    int has_video = is->video_stream >= 0 && is->video_st
+                    && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC);
+    int has_audio = is->audio_stream >= 0 && is->audio_st;
+    if (!has_video && !has_audio)
+        return 0;
+
+    int reused = 0;
+    int v_idx = -1, a_idx = -1;
+    int64_t align_target = seek_target; /* AV_TIME_BASE */
+
+    SDL_LockMutex(is->audioq.mutex);
+    SDL_LockMutex(is->videoq.mutex);
+
+    if (has_video) {
+        AVRational tb = is->video_st->time_base;
+        int64_t key_ts = AV_NOPTS_VALUE;
+        v_idx = packet_queue_find_seek_point_l(&is->videoq, av_rescale_q(seek_target, AV_TIME_BASE_Q, tb), &key_ts);
+        if (v_idx < 0)
+            goto end;
+        align_target = av_rescale_q(key_ts, tb, AV_TIME_BASE_Q);
+    }
+
+    if (has_audio) {
+        AVRational tb = is->audio_st->time_base;
+        a_idx = packet_queue_find_seek_point_l(&is->audioq, av_rescale_q(align_target, AV_TIME_BASE_Q, tb), NULL);
+        if (a_idx < 0)
+            goto end;
+    }
+
+    if (has_video)
+        packet_queue_drop_head_l(&is->videoq, v_idx);
+    if (has_audio)
+        packet_queue_drop_head_l(&is->audioq, a_idx);
+    reused = 1;
+
+end:
+    SDL_UnlockMutex(is->videoq.mutex);
+    SDL_UnlockMutex(is->audioq.mutex);
+
+    if (reused) {
+        av_log(ffp, AV_LOG_INFO, "seek in buffer: target=%0.3f, start=%0.3f, drop video=%d audio=%d, remain video=%d audio=%d\n",
+               seek_target / (double)AV_TIME_BASE, align_target / (double)AV_TIME_BASE,
+               FFMAX(v_idx, 0), FFMAX(a_idx, 0), is->videoq.nb_packets, is->audioq.nb_packets);
+    }
+    return reused;
+}
+
 static void handle_seek_req(FFPlayer *ffp)
 {
     VideoState *is = ffp->is;
@@ -4345,10 +4413,34 @@ static void handle_seek_req(FFPlayer *ffp)
     //fix after seek audio queue not flush cause wrong sound.
     SDL_AoutFlushAudio(ffp->aout);
     ffp_notify_msg3(ffp, FFP_MSG_BUFFERING_UPDATE, 0, 0);
-    int ret = avformat_seek_file(is->ic, seek_stream_index, seek_ts_min, seek_ts, seek_ts_max, is->seek_flags);
+    int ret;
+    /*
+     #111 按音频流定位（有真实视频但视频不覆盖目标）的特殊场景不走缓冲复用，保持原逻辑。
+     纯音频/仅封面图时 ffp_stream_covers_ts(video_st) 恒为假，上面也会选中音频流定位，
+     但这与 #111 无关，仍可复用缓冲。
+     */
+    int has_real_video = is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC);
+    int in_buffer = (seek_stream_index < 0 || !has_real_video) && seek_in_buffer(ffp, seek_target);
+    if (in_buffer) {
+        ret = 0;
+    } else {
+        ret = avformat_seek_file(is->ic, seek_stream_index, seek_ts_min, seek_ts, seek_ts_max, is->seek_flags);
+    }
     if (ret < 0) {
         av_log(NULL, AV_LOG_ERROR,
                "%s: error while seeking\n", is->ic->url);
+    } else if (in_buffer) {
+        //音视频队列已在 seek_in_buffer 中裁剪并切换 serial；封面图视频流仍需清空，随后由 queue_attachments_req 重新入队
+        if (is->video_stream >= 0) {
+            if (ffp->node_vdec) {
+                ffpipenode_flush(ffp->node_vdec);
+            }
+            if (is->video_st && (is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC))
+                packet_queue_flush(&is->videoq);
+        }
+        //内嵌字幕与主 demuxer 同源，读取位置没变，保留其队列；外挂字幕独立读取，仍需清空后由 ff_sub_seek_to 重新定位
+        if (ff_sub_current_stream_type(is->ffSub) != 1)
+            ff_sub_packet_queue_flush(is->ffSub);
     } else {
         if (is->audio_stream >= 0)
             packet_queue_flush(&is->audioq);
@@ -4359,6 +4451,8 @@ static void handle_seek_req(FFPlayer *ffp)
             packet_queue_flush(&is->videoq);
         }
         ff_sub_packet_queue_flush(is->ffSub);
+    }
+    if (ret >= 0) {
         if (is->seek_flags & AVSEEK_FLAG_BYTE) {
             set_clock(&is->extclk, NAN, 0);
         } else {
@@ -4381,7 +4475,9 @@ static void handle_seek_req(FFPlayer *ffp)
     is->seek_req = 0;
     is->viddec.after_seek_frame = 1;
     is->queue_attachments_req = 1;
-    is->eof = 0;
+    //复用缓冲时 demuxer 读取位置不变：若已读到 EOF，队尾已有 EOF 空包，保持 eof 避免重复投递
+    if (!in_buffer)
+        is->eof = 0;
     //completed = 0;
     SDL_LockMutex(ffp->is->play_mutex);
     if (ffp->auto_resume) {
@@ -4779,9 +4875,8 @@ static int read_thread(void *arg)
             || (   stream_has_enough_packets(is->audio_st, is->audio_stream, &is->audioq, MIN_FRAMES)
                 && stream_has_enough_packets(is->video_st, is->video_stream, &is->videoq, MIN_FRAMES)
                 && ff_sub_has_enough_packets(is->ffSub, MIN_FRAMES)))) {
-            if (!is->eof) {
-                ffp_toggle_buffering(ffp, 0);
-            }
+            //缓冲已足够即结束 buffering；seek 复用缓冲且已 EOF 时也要走到这里，否则会一直处于 buffering
+            ffp_toggle_buffering(ffp, 0);
             /* wait 10 ms */
             SDL_LockMutex(wait_mutex);
             SDL_CondWaitTimeout(is->continue_read_thread, wait_mutex, 10);

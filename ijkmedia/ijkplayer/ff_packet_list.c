@@ -174,3 +174,74 @@ int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial)
     SDL_UnlockMutex(q->mutex);
     return ret;
 }
+
+static int packet_is_eof_marker(const AVPacket *pkt)
+{
+    return !pkt->data && pkt->size == 0 && pkt->side_data_elems == 0;
+}
+
+int packet_queue_find_seek_point_l(PacketQueue *q, int64_t target, int64_t *found_ts)
+{
+    size_t nb = av_fifo_can_read(q->pkt_list);
+    int found = -1;
+    int64_t key_ts = AV_NOPTS_VALUE;
+    int covered = 0;
+
+    for (size_t i = 0; i < nb; i++) {
+        MyAVPacketList item;
+        if (av_fifo_peek(q->pkt_list, &item, 1, i) < 0)
+            break;
+        /* 旧 serial 的 packet 会被解码器丢弃，不能作为复用起点；新 serial 的 packet 总在队尾一侧 */
+        if (item.serial != q->serial)
+            continue;
+        const AVPacket *pkt = item.pkt;
+        if (packet_is_eof_marker(pkt)) {
+            covered = 1;
+            continue;
+        }
+        if (pkt->flags & AV_PKT_FLAG_DISCARD)
+            continue;
+        int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+        if (ts == AV_NOPTS_VALUE)
+            continue;
+        if (ts >= target)
+            covered = 1;
+        if ((pkt->flags & AV_PKT_FLAG_KEY) && ts <= target) {
+            found = (int)i;
+            key_ts = ts;
+        }
+    }
+
+    if (found < 0 || !covered)
+        return -1;
+    if (found_ts)
+        *found_ts = key_ts;
+    return found;
+}
+
+void packet_queue_drop_head_l(PacketQueue *q, int count)
+{
+    MyAVPacketList pkt1;
+
+    for (int i = 0; i < count; i++) {
+        if (av_fifo_read(q->pkt_list, &pkt1, 1) < 0)
+            break;
+        q->nb_packets--;
+        q->size -= pkt1.pkt->size + sizeof(pkt1);
+        q->duration -= FFMAX(pkt1.pkt->duration, MIN_PKT_DURATION);
+        av_packet_free(&pkt1.pkt);
+    }
+
+    q->serial++;
+
+    /* 依次出队再入队，把剩余 packet 改为新 serial（刚出队腾出了空间，写入不会失败） */
+    size_t remain = av_fifo_can_read(q->pkt_list);
+    for (size_t i = 0; i < remain; i++) {
+        if (av_fifo_read(q->pkt_list, &pkt1, 1) < 0)
+            break;
+        pkt1.serial = q->serial;
+        av_fifo_write(q->pkt_list, &pkt1, 1);
+    }
+
+    SDL_CondSignal(q->cond);
+}

@@ -69,6 +69,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)open_hdr;
 
 + (BOOL)accurate_seek;
++ (BOOL)seek_in_buffer;
 + (int)seek_step;
 + (int)lock_screen_ratio;
 + (int)play_from_history;

@@ -122,6 +122,7 @@ static NSColor *MRUnarchiveColor(NSData *data) {
         @"record_format" : @(0),
         @"record_method" : @(0),
         @"accurate_seek" : @(1),
+        @"seek_in_buffer" : @(1),
         @"seek_step" : @(15),
         @"lock_screen_ratio" : @(1),
         @"play_from_history" : @(1),
@@ -433,6 +434,11 @@ static NSColor *MRUnarchiveColor(NSData *data) {
 + (BOOL)accurate_seek
 {
     return [self boolForKey:@"accurate_seek"];
+}
+
++ (BOOL)seek_in_buffer
+{
+    return [self boolForKey:@"seek_in_buffer"];
 }
 
 + (int)seek_step

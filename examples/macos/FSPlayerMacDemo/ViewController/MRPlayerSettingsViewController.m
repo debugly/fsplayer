@@ -1058,6 +1058,7 @@ static NSButton *MRCreateSwitch(void) {
                       [self createBoundSwitchRowWithLabel:@"窗口背景透明" defaultKey:@"player_transparent" toolTip:@"设置播放器背景、父视图和窗口为透明，高斯模糊背景独立控制"],
                       historyRow,
                       [self createBoundSwitchRowWithLabel:@"精准 Seek" defaultKey:@"accurate_seek" toolTip:nil],
+                      [self createBoundSwitchRowWithLabel:@"Seek 复用缓冲" defaultKey:@"seek_in_buffer" toolTip:@"Seek 目标在已缓冲范围内时直接复用缓冲的数据，不重新读取；下次播放生效"],
                       [self createBoundSwitchRowWithLabel:@"锁定窗口比例" defaultKey:@"lock_screen_ratio" toolTip:nil],
                       [self createSwitchRowWithLabel:@"多路同步渲染" toggle:mrToggle],
                   ]];

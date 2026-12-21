@@ -36,4 +36,15 @@ void packet_queue_abort(PacketQueue *q);
 void packet_queue_start(PacketQueue *q);
 int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial);
 
+/*
+ seek 复用缓冲（调用方须已持有 q->mutex）：
+ packet_queue_find_seek_point_l: 在当前 serial 的 packet 中查找最后一个 ts <= target 的关键帧，
+   且要求缓冲区覆盖 target（存在 ts >= target 的 packet，或队尾已有 EOF 空包）。
+   target 为该流 time_base 下的时间戳；找到返回其在队列中的下标并通过 found_ts 输出其 ts，否则返回 -1。
+ packet_queue_drop_head_l: 丢弃队首 count 个 packet，serial 自增，并把剩余 packet 归入新 serial，
+   使解码器像普通 seek 一样 flush 后从保留的 packet 继续解码。
+ */
+int packet_queue_find_seek_point_l(PacketQueue *q, int64_t target, int64_t *found_ts);
+void packet_queue_drop_head_l(PacketQueue *q, int count);
+
 #endif /* ff_packet_list_h */

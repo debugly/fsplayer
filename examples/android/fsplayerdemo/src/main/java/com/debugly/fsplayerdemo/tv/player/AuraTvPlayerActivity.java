@@ -177,6 +177,7 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
     private boolean mLoopPlay = false;
     private boolean mPlayFromHistory = true;
     private boolean mAccurateSeek = false;
+    private boolean mSeekInBuffer = true;
     private boolean mShowHud = false;
     private int mRecordMethod = 0; // 0: 快速录制, 1: 精确录制
     private String mRecordFormat = "mp4";
@@ -247,6 +248,7 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
         mLoopPlay = mPrefs.getBoolean("loop_play", false);
         mPlayFromHistory = mPrefs.getBoolean("play_from_history", true);
         mAccurateSeek = mPrefs.getBoolean("accurate_seek", false);
+        mSeekInBuffer = mPrefs.getBoolean("seek_in_buffer", true);
         mShowHud = mPrefs.getBoolean("show_hud", false);
         mRecordMethod = mPrefs.getInt("record_method", 0);
         mRecordFormat = mPrefs.getString("record_format", "mp4");
@@ -283,6 +285,7 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
         mLoopPlay = false;
         mPlayFromHistory = true;
         mAccurateSeek = false;
+        mSeekInBuffer = true;
         mShowHud = false;
         mRecordMethod = 0;
         mRecordFormat = "mp4";
@@ -1403,6 +1406,16 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
                 buildActiveSettingsPage();
             }
         });
+        // seek-in-buffer 是播放器选项，下次播放生效
+        addToggleRow(expCard, "Seek 复用缓冲", mSeekInBuffer, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mSeekInBuffer = !mSeekInBuffer;
+                mPrefs.edit().putBoolean("seek_in_buffer", mSeekInBuffer).apply();
+                showCenterBadge("下次播放生效");
+                buildActiveSettingsPage();
+            }
+        });
         addToggleRow(expCard, "实时统计 HUD 面板", mShowHud, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1946,6 +1959,7 @@ public class AuraTvPlayerActivity extends Activity implements SurfaceHolder.Call
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "max-fps", 119);
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "loop", mLoopPlay ? 0 : 1);
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "deinterlace", mDeinterlace ? 1 : 0);
+        mPlayer.setOption(FSPlayer.OPT_CATEGORY_PLAYER, "seek-in-buffer", mSeekInBuffer ? 1 : 0);
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "seek_flag_keyframe", 1);
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "http_persistent", 0);
         mPlayer.setOption(FSPlayer.OPT_CATEGORY_FORMAT, "max_reload", 1);
