@@ -1,7 +1,6 @@
-## tag 1.1.6
+## tag 1.2.0
 
 - feat(player): reuse buffered packets on seek (#116)
-
 
 ## tag 1.1.5
 
