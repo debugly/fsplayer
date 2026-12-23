@@ -1,6 +1,7 @@
 ## tag 1.2.0
 
 - feat(player): reuse buffered packets on seek (#116)
+- refactor(player): split ff_ffplay.c into modular compilation units (clock, filter, hwdec, audio, video, decoder, demux, api)
 
 ## tag 1.1.5
 
