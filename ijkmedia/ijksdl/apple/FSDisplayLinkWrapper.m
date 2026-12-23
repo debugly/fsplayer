@@ -36,10 +36,7 @@ static CVReturn MyDisplayLinkCallback(CVDisplayLinkRef displayLink,
         FSDisplayLinkWrapper *wrapper = (__bridge FSDisplayLinkWrapper *)displayLinkContext;
         CFTimeInterval timestamp = inOutputTime->hostTime / CVGetHostClockFrequency();
         if (wrapper.callback) {
-            CFTimeInterval period = 0;
-            if ((inOutputTime->flags & kCVTimeStampVideoRefreshPeriodValid) && inOutputTime->videoTimeScale > 0)
-                period = (double)inOutputTime->videoRefreshPeriod / inOutputTime->videoTimeScale;
-            wrapper.callback(timestamp, period);
+            wrapper.callback(timestamp);
         }
     }
     return kCVReturnSuccess;
@@ -79,7 +76,7 @@ static CVReturn MyDisplayLinkCallback(CVDisplayLinkRef displayLink,
     // (CVDisplayLink on macOS) / runs it on the main runloop (CADisplayLink
     // on iOS/tvOS), so no per-frame pool is needed here.
     if (self.callback) {
-        self.callback(displayLink.targetTimestamp, displayLink.targetTimestamp - displayLink.timestamp);
+        self.callback(displayLink.targetTimestamp);
     }
 }
 #endif

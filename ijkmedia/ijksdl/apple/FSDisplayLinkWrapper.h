@@ -14,7 +14,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef void (^FSDisplayLinkCallback)(CFTimeInterval timestamp, CFTimeInterval period);
+typedef void (^FSDisplayLinkCallback)(CFTimeInterval timestamp);
 
 @interface FSDisplayLinkWrapper : NSObject
 
