@@ -105,8 +105,8 @@ typedef struct FFPlayer {
     VideoState *is; MessageQueue msg_queue; int enable_accurate_seek;
 } FFPlayer;
 typedef struct IjkMediaPlayer IjkMediaPlayer;
-static void toggle_pause(FFPlayer *ffp, int pause) { (void)ffp; (void)pause; }
-static void stream_close(FFPlayer *ffp) { (void)ffp; }
+static void ffp_toggle_pause(FFPlayer *ffp, int pause) { (void)ffp; (void)pause; }
+static void ffp_stream_close(FFPlayer *ffp) { (void)ffp; }
 static void ffp_destroy_p(FFPlayer **ffp) {
     msg_queue_destroy(&(*ffp)->msg_queue); free(*ffp); *ffp = NULL; destroyed++;
 }

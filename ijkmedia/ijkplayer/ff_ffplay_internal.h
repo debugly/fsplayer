@@ -91,14 +91,39 @@ int  ffp_on_video_picture_output(FFPlayer *ffp, AVFrame *frame, AVRational tb,
                                  AVRational frame_rate, void *opaque);
 
 /* =========================================================================
- * Core player helpers shared across modules (ff_ffplay.c)
+ * Decoder packet/frame pump (ff_ffplay_decoder.c)
  * ========================================================================= */
 int  ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtitle *sub);
+
+/* =========================================================================
+ * Demux, stream open/close & read thread (ff_ffplay_demux.c)
+ * ========================================================================= */
+VideoState *ffp_stream_open(FFPlayer *ffp, const char *filename, AVInputFormat *iformat);
+void ffp_stream_close(FFPlayer *ffp);
+int  ffp_stream_component_open(FFPlayer *ffp, int stream_index);
+void ffp_stream_component_close(FFPlayer *ffp, int stream_index);
 int  ffp_stream_covers_ts(AVStream *st, int64_t ts);
+int  ffp_stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes);
+void ffp_ijkmeta_set_stream(FFPlayer *ffp, int type, int stream);
+
+/* =========================================================================
+ * Global init, logging & public glue API (ff_ffplay_api.c)
+ * ========================================================================= */
+int  ffp_inject_callback(void *opaque, int type, void *data, size_t data_size);
+int  ffp_apply_subtitle_preference(FFPlayer *ffp);
+
+/* =========================================================================
+ * Core player helpers shared across modules (ff_ffplay.c)
+ * ========================================================================= */
 void ffp_audio_statistic_l(FFPlayer *ffp);
 void ffp_video_statistic_l(FFPlayer *ffp);
+void ffp_statistic_l(FFPlayer *ffp);
+void ffp_check_buffering_l(FFPlayer *ffp);
 int  ffp_apply_subtitle_stream_change(FFPlayer *ffp);
 void ffp_stream_update_pause_l(FFPlayer *ffp);
+void ffp_toggle_pause(FFPlayer *ffp, int pause_on);
+void ffp_step_to_next_frame_l(FFPlayer *ffp);
+void ffp_reset_video_filter(FFPlayer *ffp, const char *filter);
 
 /* =========================================================================
  * Hardware decoder & codec options (ff_ffplay_hwdec.c)
