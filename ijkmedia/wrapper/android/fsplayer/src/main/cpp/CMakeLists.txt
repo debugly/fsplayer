@@ -73,7 +73,7 @@ endif()
 
 file(GLOB_RECURSE SOURCE_IJKJ4A ${ijkmedia}/ijkj4a/*.c ${ijkmedia}/ijkj4a/*.cpp)
 file(GLOB_RECURSE SOURCE_SDL CONFIGURE_DEPENDS ${ijkmedia}/ijksdl/*.c ${ijkmedia}/ijksdl/*.cpp)
-file(GLOB_RECURSE SOURCE_IJKPLAYER ${ijkmedia}/ijkplayer/*.c ${ijkmedia}/ijkplayer/*.cpp)
+file(GLOB_RECURSE SOURCE_IJKPLAYER CONFIGURE_DEPENDS ${ijkmedia}/ijkplayer/*.c ${ijkmedia}/ijkplayer/*.cpp)
 file(GLOB_RECURSE SOURCE_SOUNDTOUCH ${ijkmedia}/ijksoundtouch/*.c)
 
 # 排除苹果平台专属（.c 的 heic 等）

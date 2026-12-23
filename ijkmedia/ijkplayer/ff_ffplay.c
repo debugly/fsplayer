@@ -21,7 +21,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#include "ff_ffplay.h"
+#include "ff_ffplay_internal.h"
 
 /**
  * @file
@@ -135,19 +135,6 @@ static double consume_audio_buffer(FFPlayer *ffp, double diff);
 static void update_sample_display(FFPlayer *ffp, uint8_t *samples, int samples_size);
 static void ffp_toggle_buffering_l(FFPlayer *ffp, int start_buffering);
 static void ffp_check_buffering_l(FFPlayer *ffp);
-
-static int get_master_sync_type(VideoState *is)
-{
-    return __atomic_load_n(&is->av_sync_type, __ATOMIC_RELAXED);
-}
-
-static void update_master_sync_type(FFPlayer *ffp, int has_audio)
-{
-    int master = AV_SYNC_AUDIO_MASTER;
-    if (!has_audio)
-        master = ffp->external_clock_no_audio ? AV_SYNC_EXTERNAL_CLOCK : AV_SYNC_VIDEO_MASTER;
-    __atomic_store_n(&ffp->is->av_sync_type, master, __ATOMIC_RELAXED);
-}
 
 #include "ff_heic_tile.h"
 
@@ -705,7 +692,7 @@ static void video_image_display2(FFPlayer *ffp)
             int latest_video_seek_load_serial = __atomic_exchange_n(&(is->latest_video_seek_load_serial), -1, memory_order_seq_cst);
             if (latest_video_seek_load_serial == vp->frame_serial) {
                 ffp->stat.latest_seek_load_duration = (av_gettime() - is->latest_seek_load_start_at) / 1000;
-                if (get_master_sync_type(is) == AV_SYNC_VIDEO_MASTER) {
+                if (ffp_get_master_sync_type(is) == AV_SYNC_VIDEO_MASTER) {
                     ffp_notify_msg2(ffp, FFP_MSG_VIDEO_SEEK_RENDERING_START, 1);
                 } else {
                     ffp_notify_msg2(ffp, FFP_MSG_VIDEO_SEEK_RENDERING_START, 0);
@@ -753,7 +740,7 @@ static void stream_component_close(FFPlayer *ffp, int stream_index)
     case AVMEDIA_TYPE_AUDIO:
         is->audio_st = NULL;
         is->audio_stream = -1;
-        update_master_sync_type(ffp, 0);
+        ffp_update_master_sync_type(ffp, 0);
         break;
     case AVMEDIA_TYPE_VIDEO:
         is->video_st = NULL;
@@ -823,126 +810,6 @@ static void video_display2(FFPlayer *ffp)
         video_image_display2(ffp);
 }
 
-static double _get_clock_apply_delay(Clock *c, int apply)
-{
-    if (*c->queue_serial != c->clock_serial)
-        return NAN;
-    if (c->paused) {
-        return c->pts + (apply ? c->extra_delay : 0);
-    } else {
-        double time = av_gettime_relative() / 1000000.0;
-        return c->pts_drift + time - (time - c->last_updated) * (1.0 - c->speed) + (apply ? c->extra_delay : 0);
-    }
-}
-
-static double get_clock(Clock *c)
-{
-    return _get_clock_apply_delay(c, 0);
-}
-
-static double get_clock_with_delay(Clock *c)
-{
-    return _get_clock_apply_delay(c, 1);
-}
-
-static void set_clock_at(Clock *c, double pts, int serial, double time)
-{
-    c->pts = pts;
-    c->last_updated = time;
-    c->pts_drift = c->pts - time;
-    c->clock_serial = serial;
-    if (isnan(pts)) {
-        av_log(NULL,AV_LOG_DEBUG,"set %s clock %f\n",c->name,c->pts);
-    }
-#ifdef FFP_SHOW_SYNC_CLOCK
-    else {
-        av_log(NULL,AV_LOG_INFO,"set %s clock %f\n",c->name,c->pts);
-    }
-#endif
-}
-
-static void set_clock(Clock *c, double pts, int serial)
-{
-    double time = av_gettime_relative() / 1000000.0;
-    set_clock_at(c, pts, serial, time);
-}
-
-static void set_clock_extral_delay(Clock *c, float delay)
-{
-    c->extra_delay = delay;
-}
-
-float get_clock_extral_delay(Clock *c)
-{
-    return c ? c->extra_delay : 0.0;
-}
-
-static void set_clock_speed(Clock *c, double speed)
-{
-    set_clock(c, get_clock(c), c->clock_serial);
-    c->speed = speed;
-}
-
-static void init_clock(Clock *c, int *queue_serial, char *name)
-{
-    c->speed = 1.0;
-    c->paused = 0;
-    c->queue_serial = queue_serial;
-    strcpy(c->name, name);
-    set_clock(c, NAN, -1);
-}
-
-static void sync_clock_to_slave(Clock *c, Clock *slave)
-{
-    double clock = get_clock(c);
-    double slave_clock = get_clock(slave);
-    if (!isnan(slave_clock) && (isnan(clock) || fabs(clock - slave_clock) > AV_NOSYNC_THRESHOLD))
-        set_clock(c, slave_clock, slave->clock_serial);
-}
-
-static double _get_master_clock_apply_delay(VideoState *is, int apply)
-{
-    double val;
-
-    switch (get_master_sync_type(is)) {
-        case AV_SYNC_VIDEO_MASTER:
-            val = _get_clock_apply_delay(&is->vidclk, apply);
-            break;
-        case AV_SYNC_AUDIO_MASTER:
-            val = _get_clock_apply_delay(&is->audclk, apply);
-            break;
-        default:
-            val = _get_clock_apply_delay(&is->extclk, apply);
-            break;
-    }
-    return val;
-}
-
-static double get_master_clock_with_delay(VideoState *is)
-{
-    return _get_master_clock_apply_delay(is, 1);
-}
-
-/* get the current master clock value */
-static double get_master_clock(VideoState *is)
-{
-    return _get_master_clock_apply_delay(is, 0);
-}
-
-static void check_external_clock_speed(VideoState *is) {
-   if ((is->video_stream >= 0 && is->videoq.nb_packets <= EXTERNAL_CLOCK_MIN_FRAMES) ||
-       (is->audio_stream >= 0 && is->audioq.nb_packets <= EXTERNAL_CLOCK_MIN_FRAMES)) {
-       set_clock_speed(&is->extclk, FFMAX(EXTERNAL_CLOCK_SPEED_MIN, is->extclk.speed - EXTERNAL_CLOCK_SPEED_STEP));
-   } else if ((is->video_stream < 0 || is->videoq.nb_packets > EXTERNAL_CLOCK_MAX_FRAMES) &&
-              (is->audio_stream < 0 || is->audioq.nb_packets > EXTERNAL_CLOCK_MAX_FRAMES)) {
-       set_clock_speed(&is->extclk, FFMIN(EXTERNAL_CLOCK_SPEED_MAX, is->extclk.speed + EXTERNAL_CLOCK_SPEED_STEP));
-   } else {
-       double speed = is->extclk.speed;
-       if (speed != 1.0)
-           set_clock_speed(&is->extclk, speed + EXTERNAL_CLOCK_SPEED_STEP * (1.0 - speed) / fabs(1.0 - speed));
-   }
-}
-
 /*
  #111 Fix A helper: 判断某条流是否覆盖给定的时间点 ts（单位 AV_TIME_BASE）。
  覆盖定义为 start - tol <= ts <= start + duration + tol；duration 未知时只检查下界。
@@ -991,11 +858,11 @@ static void stream_toggle_pause_l(FFPlayer *ffp, int pause_on)
     if (is->paused && !pause_on) {
         is->frame_timer += av_gettime_relative() / 1000000.0 - is->vidclk.last_updated;
 
-        set_clock(&is->vidclk, get_clock(&is->vidclk), is->vidclk.clock_serial);
-        set_clock(&is->audclk, get_clock(&is->audclk), is->audclk.clock_serial);
+        ffp_set_clock(&is->vidclk, ffp_get_clock(&is->vidclk), is->vidclk.clock_serial);
+        ffp_set_clock(&is->audclk, ffp_get_clock(&is->audclk), is->audclk.clock_serial);
     } else {
     }
-    set_clock(&is->extclk, get_clock(&is->extclk), is->extclk.clock_serial);
+    ffp_set_clock(&is->extclk, ffp_get_clock(&is->extclk), is->extclk.clock_serial);
     if (is->step && (is->pause_req || is->buffering_on)) {
         is->paused = is->vidclk.paused = is->extclk.paused = pause_on;
     } else {
@@ -1026,8 +893,8 @@ static void toggle_pause_l(FFPlayer *ffp, int pause_on)
     //we konw the get_clock return pts after pause.
     //during the period from last update clock to the current pause event, no one has updated the clock (pts),so after pause get_positon is on average 50ms slow(my test movie,audio pts update every 100ms)
     if ((is->pause_req && !pause_on) || (!is->pause_req && pause_on)) {
-        set_clock(&is->vidclk, get_clock(&is->vidclk), is->vidclk.clock_serial);
-        set_clock(&is->audclk, get_clock(&is->audclk), is->audclk.clock_serial);
+        ffp_set_clock(&is->vidclk, ffp_get_clock(&is->vidclk), is->vidclk.clock_serial);
+        ffp_set_clock(&is->audclk, ffp_get_clock(&is->audclk), is->audclk.clock_serial);
     }
     
     is->pause_req = pause_on;
@@ -1069,11 +936,11 @@ static double compute_target_delay(FFPlayer *ffp, double delay, VideoState *is)
     sync_threshold = FFMAX(AV_SYNC_THRESHOLD_MIN, FFMIN(AV_SYNC_THRESHOLD_MAX, delay));
     
     /* update delay to follow master synchronisation source */
-    if (get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER) {
+    if (ffp_get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER) {
         /* if video is slave, we try to correct big delays by
            duplicating or deleting a frame */
         
-        switch (get_master_sync_type(is)) {
+        switch (ffp_get_master_sync_type(is)) {
             case AV_SYNC_VIDEO_MASTER:
                 diff = 0;
                 break;
@@ -1084,12 +951,12 @@ static double compute_target_delay(FFPlayer *ffp, double delay, VideoState *is)
                     delay = delay / ffp->pf_playback_rate;
                     diff = 0;
                 } else {
-                    diff = get_clock(&is->vidclk) - get_clock_with_delay(&is->audclk);
+                    diff = ffp_get_clock(&is->vidclk) - ffp_get_clock_with_delay(&is->audclk);
                 }
             }
                 break;
             default:
-                diff = get_clock(&is->vidclk) - get_clock_with_delay(&is->extclk);
+                diff = ffp_get_clock(&is->vidclk) - ffp_get_clock_with_delay(&is->extclk);
                 break;
         }
     
@@ -1136,8 +1003,8 @@ static double vp_duration(VideoState *is, Frame *vp, Frame *nextvp)
 static void update_video_pts(VideoState *is, double pts, int64_t pos, int serial)
 {
     /* update current video pts */
-    set_clock(&is->vidclk, pts, serial);
-    sync_clock_to_slave(&is->extclk, &is->vidclk);
+    ffp_set_clock(&is->vidclk, pts, serial);
+    ffp_sync_clock_to_slave(&is->extclk, &is->vidclk);
 }
 
 /* called to display each frame */
@@ -1157,8 +1024,8 @@ static void video_refresh(FFPlayer *opaque, double *remaining_time)
         is->force_refresh_pic = 0;
     }
     
-    if (!is->paused && get_master_sync_type(is) == AV_SYNC_EXTERNAL_CLOCK && is->realtime)
-        check_external_clock_speed(is);
+    if (!is->paused && ffp_get_master_sync_type(is) == AV_SYNC_EXTERNAL_CLOCK && is->realtime)
+        ffp_check_external_clock_speed(is);
 
     if (!ffp->display_disable && is->show_mode != SHOW_MODE_VIDEO && is->audio_st) {
         time = av_gettime_relative() / 1000000.0;
@@ -1225,8 +1092,8 @@ retry:
              video and audio pts are NAN,usually video is firstly display,at this time video picture delay is zero, so we wait until audio clock right,because we need use auido sync video.
              check audioq.duration avoid video picture wait audio forever.
              */
-            if (!is->step_on_seeking && !is->step && get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER && !is->audio_accurate_seek_req) {
-                if (is->audio_stream >= 0 && isnan(get_master_clock(is)) && is->auddec.finished != is->audioq.serial && vp->pts > 0 && is->audioq.duration > 1
+            if (!is->step_on_seeking && !is->step && ffp_get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER && !is->audio_accurate_seek_req) {
+                if (is->audio_stream >= 0 && isnan(ffp_get_master_clock(is)) && is->auddec.finished != is->audioq.serial && vp->pts > 0 && is->audioq.duration > 1
                     //#111 Fix B3: start-late 门控期间 audclk 为 NaN 是预期的(音频尚未到起始)，此时不应挂起视频等待；
                     //仅当音频应覆盖当前画面位置却 master 仍为 NaN(真正的 seek 后等待)才等待。
                     && ffp_stream_covers_ts(is->audio_st, (int64_t)(vp->pts * AV_TIME_BASE))) {
@@ -1241,11 +1108,11 @@ retry:
             delay = compute_target_delay(ffp, last_duration, is);
             
             //This strategy is only used when the audio track delay is set and not step and not step_on_seeking, otherwise step play failed.
-            double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
+            double audio_delay = is->audio_st ? ffp_get_clock_extral_delay(&is->audclk) : 0;
             if (!is->step && !is->step_on_seeking && audio_delay != 0) {
                 //video is later,so use drop frame instead of dispaly quickly
                 if (ffp->stat.vmdiff < -AV_SYNC_THRESHOLD_MAX && delay < 0.001) {
-                    av_log(NULL,AV_LOG_INFO,"video is later,drop video:%0.3f,audio clk:%0.3f\n", vp->pts, get_clock_with_delay(&is->audclk));
+                    av_log(NULL,AV_LOG_INFO,"video is later,drop video:%0.3f,audio clk:%0.3f\n", vp->pts, ffp_get_clock_with_delay(&is->audclk));
                     SDL_LockMutex(is->pictq.mutex);
                     if (!isnan(vp->pts))
                         update_video_pts(is, vp->pts, vp->pos, vp->frame_serial);
@@ -1260,7 +1127,7 @@ retry:
                         update_video_pts(is, lastvp->pts, lastvp->pos, lastvp->frame_serial);
                     SDL_UnlockMutex(is->pictq.mutex);
                     
-                    av_log(NULL,AV_LOG_DEBUG,"vmdiff is %0.3f, repeat video:%0.3f,audio clk:%0.3f\n", ffp->stat.vmdiff, lastvp->pts, get_clock_with_delay(&is->audclk));
+                    av_log(NULL,AV_LOG_DEBUG,"vmdiff is %0.3f, repeat video:%0.3f,audio clk:%0.3f\n", ffp->stat.vmdiff, lastvp->pts, ffp_get_clock_with_delay(&is->audclk));
                     goto display;
                 }
             }
@@ -1276,11 +1143,11 @@ retry:
              (视频未结束)不触发 DROP。
              */
             if (!is->step && !is->step_on_seeking && audio_delay == 0 && is->audio_st
-                && get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER
-                && !is->audio_accurate_seek_req && !isnan(get_master_clock(is))) {
+                && ffp_get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER
+                && !is->audio_accurate_seek_req && !isnan(ffp_get_master_clock(is))) {
                 const double FSAVSYNC_AV_GAP = 1.0;
-                double master = get_master_clock(is);
-                double avdiff = get_clock(&is->vidclk) - get_clock_with_delay(&is->audclk);
+                double master = ffp_get_master_clock(is);
+                double avdiff = ffp_get_clock(&is->vidclk) - ffp_get_clock_with_delay(&is->audclk);
                 //视频流是否覆盖当前 master 位置：不覆盖说明 master 已越过视频末尾，画面里的帧是陈旧残帧
                 int video_covers_master = ffp_stream_covers_ts(is->video_st, (int64_t)(master * AV_TIME_BASE));
                 int audio_coming = (is->auddec.finished != is->audioq.serial);
@@ -1339,7 +1206,7 @@ retry:
                 }
                 
                 duration = vp_duration(is, vp, nextvp);
-                if(!is->step && (ffp->framedrop > 0 || (ffp->framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration) {
+                if(!is->step && (ffp->framedrop > 0 || (ffp->framedrop && ffp_get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration) {
                     frame_queue_next(&is->pictq);
                     ff_sub_drop_old_frames(is->ffSub);
                     goto retry;
@@ -1401,16 +1268,16 @@ display:
             sqsize = 0;
             av_diff = 0;
             if (is->audio_st && is->video_st)
-                av_diff = get_clock_with_delay(&is->audclk) - get_clock_with_delay(&is->vidclk);
+                av_diff = ffp_get_clock_with_delay(&is->audclk) - ffp_get_clock_with_delay(&is->vidclk);
             else if (is->video_st)
-                av_diff = get_master_clock_with_delay(is) - get_clock_with_delay(&is->vidclk);
+                av_diff = ffp_get_master_clock_with_delay(is) - ffp_get_clock_with_delay(&is->vidclk);
             else if (is->audio_st)
-                av_diff = get_master_clock_with_delay(is) - get_clock_with_delay(&is->audclk);
+                av_diff = ffp_get_master_clock_with_delay(is) - ffp_get_clock_with_delay(&is->audclk);
             
             av_bprint_init(&buf, 0, AV_BPRINT_SIZE_AUTOMATIC);
                         av_bprintf(&buf,
                                   "%7.2f %s:%7.3f fd=%4d aq=%5dKB vq=%5dKB sq=%5dB \r",
-                                  get_master_clock_with_delay(is),
+                                  ffp_get_master_clock_with_delay(is),
                                   (is->audio_st && is->video_st) ? "A-V" : (is->video_st ? "M-V" : (is->audio_st ? "M-A" : "   ")),
                                   av_diff,
                                   is->frame_drops_early + is->frame_drops_late,
@@ -1742,7 +1609,7 @@ static int queue_picture(FFPlayer *ffp, AVFrame *src_frame, double pts, double d
     if (ffp->enable_accurate_seek && is->video_accurate_seek_req && !is->seek_req) {
         if (!isnan(pts)) {
             int64_t video_seek_pos = is->seek_pos;
-            double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
+            double audio_delay = is->audio_st ? ffp_get_clock_extral_delay(&is->audclk) : 0;
             int64_t target_pos = is->seek_pos + audio_delay * 1000 * 1000;
             int64_t deviation = target_pos - (int64_t)(pts * 1000 * 1000);
             is->accurate_seek_vframe_pts = pts * 1000 * 1000;
@@ -2111,10 +1978,10 @@ static int get_video_frame(FFPlayer *ffp, AVFrame *frame)
 
         frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
 
-        if (!is->step_on_seeking && (ffp->framedrop > 0 || (ffp->framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER))) {
+        if (!is->step_on_seeking && (ffp->framedrop > 0 || (ffp->framedrop && ffp_get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER))) {
             ffp->stat.decode_frame_count++;
             if (frame->pts != AV_NOPTS_VALUE) {
-                double diff = dpts - get_master_clock_with_delay(is);
+                double diff = dpts - ffp_get_master_clock_with_delay(is);
                 if (!isnan(diff) && fabs(diff) < AV_NOSYNC_THRESHOLD &&
                     diff - is->frame_last_filter_delay < 0 &&
                     is->viddec.pkt_serial == is->vidclk.clock_serial &&
@@ -2136,260 +2003,6 @@ static int get_video_frame(FFPlayer *ffp, AVFrame *frame)
 
     return got_picture;
 }
-
-#if CONFIG_AUDIO_AVFILTER || CONFIG_VIDEO_AVFILTER
-static int configure_filtergraph(AVFilterGraph *graph, const char *filtergraph,
-                                 AVFilterContext *source_ctx, AVFilterContext *sink_ctx)
-{
-    int ret, i;
-    int nb_filters = graph->nb_filters;
-    AVFilterInOut *outputs = NULL, *inputs = NULL;
-
-    if (filtergraph) {
-        av_log(NULL, AV_LOG_INFO, "Video filtergraph:%s", filtergraph);
-        outputs = avfilter_inout_alloc();
-        inputs  = avfilter_inout_alloc();
-        if (!outputs || !inputs) {
-            ret = AVERROR(ENOMEM);
-            goto fail;
-        }
-
-        outputs->name       = av_strdup("in");
-        outputs->filter_ctx = source_ctx;
-        outputs->pad_idx    = 0;
-        outputs->next       = NULL;
-
-        inputs->name        = av_strdup("out");
-        inputs->filter_ctx  = sink_ctx;
-        inputs->pad_idx     = 0;
-        inputs->next        = NULL;
-
-        if ((ret = avfilter_graph_parse_ptr(graph, filtergraph, &inputs, &outputs, NULL)) < 0)
-            goto fail;
-    } else {
-        if ((ret = avfilter_link(source_ctx, 0, sink_ctx, 0)) < 0)
-            goto fail;
-    }
-
-    /* Reorder the filters to ensure that inputs of the custom filters are merged first */
-    for (i = 0; i < graph->nb_filters - nb_filters; i++)
-        FFSWAP(AVFilterContext*, graph->filters[i], graph->filters[i + nb_filters]);
-
-    ret = avfilter_graph_config(graph, NULL);
-fail:
-    avfilter_inout_free(&outputs);
-    avfilter_inout_free(&inputs);
-    return ret;
-}
-#endif
-
-#if CONFIG_VIDEO_AVFILTER
-
-typedef struct FFVideoFilterContext {
-    AVFilterGraph   *graph;
-    AVFilterContext *filt_in;
-    AVFilterContext *filt_out;
-    int              last_w;
-    int              last_h;
-    enum AVPixelFormat last_format;
-    int              last_serial;
-} FFVideoFilterContext;
-
-static FFVideoFilterContext *ffp_video_filter_create(void)
-{
-    FFVideoFilterContext *ctx = av_mallocz(sizeof(FFVideoFilterContext));
-    if (!ctx)
-        return NULL;
-    ctx->last_w = 0;
-    ctx->last_h = 0;
-    ctx->last_format = -2;
-    ctx->last_serial = -1;
-    return ctx;
-}
-
-static void ffp_video_filter_free(FFVideoFilterContext **pctx)
-{
-    if (!pctx || !*pctx)
-        return;
-    FFVideoFilterContext *ctx = *pctx;
-    avfilter_graph_free(&ctx->graph);
-    av_freep(pctx);
-}
-
-static int configure_video_filters(FFPlayer *ffp, AVFilterGraph *graph, VideoState *is, const char *vfilters, AVFrame *frame)
-{
-    char sws_flags_str[512] = "";
-    char buffersrc_args[256] = "";
-    int ret;
-    AVFilterContext *filt_src = NULL, *filt_out = NULL, *last_filter = NULL;
-    AVCodecParameters *codecpar = is->video_st->codecpar;
-    AVRational fr = av_guess_frame_rate(is->ic, is->video_st, NULL);
-    AVBufferSrcParameters *par = av_buffersrc_parameters_alloc();
-    if (!par)
-        return AVERROR(ENOMEM);
-
-    if (!vfilters || !vfilters[0]) {
-        av_freep(&par);
-        return AVERROR(EINVAL);
-    }
-
-    const AVDictionaryEntry *e = NULL;
-#if IS_FFMPEG_6
-    while ((e = av_dict_iterate(ffp->sws_dict, e)))
-#else
-    while ((e = av_dict_get(ffp->sws_dict, "", e, AV_DICT_IGNORE_SUFFIX)))
-#endif
-    {
-        if (!strcmp(e->key, "sws_flags")) {
-            av_strlcatf(sws_flags_str, sizeof(sws_flags_str), "%s=%s:", "flags", e->value);
-        } else
-            av_strlcatf(sws_flags_str, sizeof(sws_flags_str), "%s=%s:", e->key, e->value);
-    }
-    if (strlen(sws_flags_str))
-        sws_flags_str[strlen(sws_flags_str)-1] = '\0';
-
-    graph->scale_sws_opts = av_strdup(sws_flags_str);
-
-    snprintf(buffersrc_args, sizeof(buffersrc_args),
-             "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d:"
-             "colorspace=%d:range=%d",
-             frame->width, frame->height, frame->format,
-             is->video_st->time_base.num, is->video_st->time_base.den,
-             codecpar->sample_aspect_ratio.num, FFMAX(codecpar->sample_aspect_ratio.den, 1),
-             frame->colorspace, frame->color_range);
-    if (fr.num && fr.den)
-        av_strlcatf(buffersrc_args, sizeof(buffersrc_args), ":frame_rate=%d/%d", fr.num, fr.den);
-
-    if ((ret = avfilter_graph_create_filter(&filt_src,
-                                            avfilter_get_by_name("buffer"),
-                                            "ffplay_buffer", buffersrc_args, NULL,
-                                            graph)) < 0)
-        goto fail;
-    //not sure set par is necessory
-    par->hw_frames_ctx = frame->hw_frames_ctx;
-    ret = av_buffersrc_parameters_set(filt_src, par);
-    if (ret < 0)
-        goto fail;
-    
-    ret = avfilter_graph_create_filter(&filt_out,
-                                       avfilter_get_by_name("buffersink"),
-                                       "ffplay_buffersink", NULL, NULL, graph);
-    if (ret < 0)
-        goto fail;
-
-    last_filter = filt_out;
-    
-    if ((ret = configure_filtergraph(graph, vfilters, filt_src, last_filter)) < 0)
-        goto fail;
-
-    is->in_video_filter  = filt_src;
-    is->out_video_filter = filt_out;
-
-fail:
-    return ret;
-}
-#endif
-
-#if CONFIG_AUDIO_AVFILTER
-static int configure_audio_filters(FFPlayer *ffp, const char *afilters, int force_output_format)
-{
-    VideoState *is = ffp->is;
-    static const enum AVSampleFormat sample_fmts[] = { AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_NONE };
-    int sample_rates[2] = { 0, -1 };
-    AVFilterContext *filt_asrc = NULL, *filt_asink = NULL;
-    char aresample_swr_opts[512] = "";
-    AVBPrint bp;
-    char asrc_args[256];
-    int ret;
-    char afilters_args[4096];
-
-    avfilter_graph_free(&is->agraph);
-    if (!(is->agraph = avfilter_graph_alloc()))
-        return AVERROR(ENOMEM);
-    //just use single thread per graph
-    int filter_nbthreads = 1;
-    is->agraph->nb_threads = filter_nbthreads;
-
-    av_bprint_init(&bp, 0, AV_BPRINT_SIZE_AUTOMATIC);
-    const AVDictionaryEntry *e = NULL;
-#if IS_FFMPEG_6
-    while ((e = av_dict_iterate(ffp->swr_opts, e)))
-#else
-    while ((e = av_dict_get(ffp->swr_opts, "", e, AV_DICT_IGNORE_SUFFIX)))
-#endif
-        av_strlcatf(aresample_swr_opts, sizeof(aresample_swr_opts), "%s=%s:", e->key, e->value);
-    
-    if (strlen(aresample_swr_opts))
-        aresample_swr_opts[strlen(aresample_swr_opts)-1] = '\0';
-    av_opt_set(is->agraph, "aresample_swr_opts", aresample_swr_opts, 0);
-
-    av_channel_layout_describe_bprint(&is->audio_filter_src.ch_layout, &bp);
-
-    ret = snprintf(asrc_args, sizeof(asrc_args),
-                   "sample_rate=%d:sample_fmt=%s:time_base=%d/%d:channel_layout=%s",
-                   is->audio_filter_src.freq, av_get_sample_fmt_name(is->audio_filter_src.fmt),
-                   1, is->audio_filter_src.freq, bp.str);
-
-    ret = avfilter_graph_create_filter(&filt_asrc,
-                                       avfilter_get_by_name("abuffer"), "ffplay_abuffer",
-                                       asrc_args, NULL, is->agraph);
-    if (ret < 0)
-        goto end;
-
-
-    filt_asink = avfilter_graph_alloc_filter(is->agraph, avfilter_get_by_name("abuffersink"), "ffplay_abuffersink");
-    if (!filt_asink) {
-        ret = AVERROR(ENOMEM);
-        goto end;
-    }
-
-    if ((ret = av_opt_set_int_list(filt_asink, "sample_fmts", sample_fmts,  AV_SAMPLE_FMT_NONE, AV_OPT_SEARCH_CHILDREN)) < 0)
-        goto end;
-    if ((ret = av_opt_set_int(filt_asink, "all_channel_counts", 1, AV_OPT_SEARCH_CHILDREN)) < 0)
-        goto end;
-
-    if (force_output_format) {
-        av_bprint_clear(&bp);
-        av_channel_layout_describe_bprint(&is->audio_tgt.ch_layout, &bp);
-        sample_rates   [0] = is->audio_tgt.freq;
-        if ((ret = av_opt_set_int(filt_asink, "all_channel_counts", 0, AV_OPT_SEARCH_CHILDREN)) < 0)
-            goto end;
-        if ((ret = av_opt_set(filt_asink, "ch_layouts", bp.str, AV_OPT_SEARCH_CHILDREN)) < 0)
-            goto end;
-        if ((ret = av_opt_set_int_list(filt_asink, "sample_rates"   , sample_rates   ,  -1, AV_OPT_SEARCH_CHILDREN)) < 0)
-            goto end;
-    }
-
-    if ((ret = avfilter_init_str(filt_asink, NULL)) < 0)
-        goto end;
-
-    afilters_args[0] = 0;
-    if (afilters)
-        snprintf(afilters_args, sizeof(afilters_args), "%s", afilters);
-#ifdef FFP_AVFILTER_PLAYBACK_RATE
-    if (fabsf(ffp->pf_playback_rate) > 0.00001 &&
-        fabsf(ffp->pf_playback_rate - 1.0f) > 0.00001) {
-        if (afilters_args[0])
-            av_strlcatf(afilters_args, sizeof(afilters_args), ",");
-
-        av_log(ffp, AV_LOG_INFO, "af_rate=%f\n", ffp->pf_playback_rate);
-        av_strlcatf(afilters_args, sizeof(afilters_args), "atempo=%f", ffp->pf_playback_rate);
-    }
-#endif
-
-    if ((ret = configure_filtergraph(is->agraph, afilters_args[0] ? afilters_args : NULL, filt_asrc, filt_asink)) < 0)
-        goto end;
-
-    is->in_audio_filter  = filt_asrc;
-    is->out_audio_filter = filt_asink;
-
-end:
-    if (ret < 0)
-        avfilter_graph_free(&is->agraph);
-    av_bprint_finalize(&bp, NULL);
-    return ret;
-}
-#endif  /* CONFIG_AUDIO_AVFILTER */
 
 static int audio_thread(void *arg)
 {
@@ -2429,7 +2042,7 @@ static int audio_thread(void *arg)
                         audio_clock = frame_pts + samples_duration;
                         is->accurate_seek_aframe_pts = audio_clock * 1000 * 1000;
                         int64_t deviation = is->seek_pos - (int64_t)(audio_clock * 1000 * 1000);
-                        double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
+                        double audio_delay = is->audio_st ? ffp_get_clock_extral_delay(&is->audclk) : 0;
                         if (deviation > MAX_DEVIATION) {
                             /*
                              fix fast rewind and fast forward continually,however accurate seek may not ended,cause accurate seek timeout.
@@ -2569,7 +2182,7 @@ static int audio_thread(void *arg)
                     is->audio_filter_src.freq           = frame->sample_rate;
                     last_serial                         = is->auddec.pkt_serial;
 
-                    if ((ret = configure_audio_filters(ffp, ffp->afilters, 1)) < 0) {
+                    if ((ret = ffp_configure_audio_filters(ffp, ffp->afilters, 1)) < 0) {
                         SDL_UnlockMutex(ffp->af_mutex);
                         goto the_end;
                     }
@@ -2616,7 +2229,7 @@ static int audio_thread(void *arg)
     return ret;
 }
 
-static int on_video_picture_output(FFPlayer *ffp, AVFrame *frame, AVRational tb, AVRational frame_rate, void *opaque)
+int ffp_on_video_picture_output(FFPlayer *ffp, AVFrame *frame, AVRational tb, AVRational frame_rate, void *opaque)
 {
     VideoState *is = (VideoState *)opaque;
     FrameData *fd;
@@ -2632,156 +2245,6 @@ static int on_video_picture_output(FFPlayer *ffp, AVFrame *frame, AVRational tb,
     pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
 
     return queue_picture(ffp, frame, pts, duration, pos, is->viddec.pkt_serial);
-}
-
-static int ffp_assemble_video_filters(FFPlayer *ffp, char *buf, size_t buf_size)
-{
-    if (!buf || buf_size == 0)
-        return 0;
-    
-    buf[0] = '\0';
-    
-    if (ffp->vfilters && ffp->vfilters[0]) {
-        av_strlcpy(buf, ffp->vfilters, buf_size);
-    }
-    
-    if (ffp->deinterlace > 0) {
-        if (buf[0])
-            av_strlcatf(buf, buf_size, ",");
-        
-        switch (ffp->deinterlace) {
-            case 1:
-                // bwdif: SIMD-accelerated (NEON/AVX2), optimal performance and quality
-                av_strlcatf(buf, buf_size, "bwdif=mode=0:parity=-1:deint=0");
-                break;
-            case 2:
-                // yadif: classic software spatial/temporal deinterlacing
-                av_strlcatf(buf, buf_size, "yadif=mode=0:parity=-1:deint=0");
-                break;
-            case 3:
-                // field: simple field extraction with ultra-low CPU usage
-                av_strlcatf(buf, buf_size, "field=type=top");
-                break;
-            default:
-                av_strlcatf(buf, buf_size, "bwdif=mode=0:parity=-1:deint=0");
-                break;
-        }
-    }
-    
-    return (int)strlen(buf);
-}
-
-static int ffp_video_filter_process(FFPlayer *ffp, FFVideoFilterContext **pctx, AVFrame *frame, AVRational* p_frame_rate, AVRational* p_tb)
-{
-    VideoState *is = ffp->is;
-    int ret = 0;
-    
-    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(frame->format);
-    int is_hw = (desc && (desc->flags & AV_PIX_FMT_FLAG_HWACCEL))
-    || frame->format == AV_PIX_FMT_VIDEOTOOLBOX
-    || frame->hw_frames_ctx != NULL;
-    
-    if (is_hw) {
-        if (ffp->vf_changed > 0) {
-            static int hw_log_once = 0;
-            if (!hw_log_once) {
-                av_log(ffp, AV_LOG_WARNING, "can't enable video filter,video frame is HW accelerated (%d), bypassing software AVFilter!\n", frame->format);
-                hw_log_once = 1;
-            }
-        }
-        return on_video_picture_output(ffp, frame, *p_tb, *p_frame_rate, is);
-    }
-    
-    FFVideoFilterContext *vf_ctx = *pctx;
-    int need_reconfigure = 0;
-    
-    if (ffp->vf_changed) {
-        need_reconfigure = 1;
-    } else if (vf_ctx && vf_ctx->graph) {
-        if (   vf_ctx->last_w != frame->width
-            || vf_ctx->last_h != frame->height
-            || vf_ctx->last_format != frame->format
-            || vf_ctx->last_serial != is->viddec.pkt_serial) {
-            need_reconfigure = 1;
-        }
-    }
-    
-    if (need_reconfigure) {
-        char vfilters[1024] = "";
-        SDL_LockMutex(ffp->vf_mutex);
-        int vfilters_len = ffp_assemble_video_filters(ffp, vfilters, sizeof(vfilters));
-        ffp->vf_changed = 0;
-        SDL_UnlockMutex(ffp->vf_mutex);
-        
-        if (vfilters_len > 0) {
-            if (!*pctx) {
-                *pctx = ffp_video_filter_create();
-                if (!*pctx)
-                    return AVERROR(ENOMEM);
-            }
-            vf_ctx = *pctx;
-            
-            SDL_LockMutex(ffp->vf_mutex);
-            av_log(NULL, AV_LOG_INFO,
-                   "Video frame changed from size:%dx%d format:%s serial:%d to size:%dx%d format:%s serial:%d\n",
-                   vf_ctx->last_w, vf_ctx->last_h,
-                   (const char *)av_x_if_null(av_get_pix_fmt_name(vf_ctx->last_format), "none"), vf_ctx->last_serial,
-                   frame->width, frame->height,
-                   (const char *)av_x_if_null(av_get_pix_fmt_name(frame->format), "none"), is->viddec.pkt_serial);
-            avfilter_graph_free(&vf_ctx->graph);
-            vf_ctx->graph = avfilter_graph_alloc();
-            if (!vf_ctx->graph) {
-                SDL_UnlockMutex(ffp->vf_mutex);
-                return AVERROR(ENOMEM);
-            }
-            if ((ret = configure_video_filters(ffp, vf_ctx->graph, is, vfilters, frame)) < 0) {
-                SDL_UnlockMutex(ffp->vf_mutex);
-                return ret;
-            }
-            vf_ctx->filt_in  = is->in_video_filter;
-            vf_ctx->filt_out = is->out_video_filter;
-            vf_ctx->last_w = frame->width;
-            vf_ctx->last_h = frame->height;
-            vf_ctx->last_format = frame->format;
-            vf_ctx->last_serial = is->viddec.pkt_serial;
-            *p_frame_rate = av_buffersink_get_frame_rate(vf_ctx->filt_out);
-            SDL_UnlockMutex(ffp->vf_mutex);
-        } else if (*pctx) {
-            SDL_LockMutex(ffp->vf_mutex);
-            ffp_video_filter_free(pctx);
-            vf_ctx = NULL;
-            SDL_UnlockMutex(ffp->vf_mutex);
-        }
-    }
-    
-    if (vf_ctx && vf_ctx->graph) {
-        ret = av_buffersrc_add_frame(vf_ctx->filt_in, frame);
-        if (ret < 0)
-            return ret;
-        
-        while (ret >= 0) {
-            is->frame_last_returned_time = av_gettime_relative() / 1000000.0;
-            
-            ret = av_buffersink_get_frame_flags(vf_ctx->filt_out, frame, 0);
-            if (ret < 0) {
-                if (ret == AVERROR_EOF)
-                    is->viddec.finished = is->viddec.pkt_serial;
-                ret = 0;
-                break;
-            }
-            
-            is->frame_last_filter_delay = av_gettime_relative() / 1000000.0 - is->frame_last_returned_time;
-            if (fabs(is->frame_last_filter_delay) > AV_NOSYNC_THRESHOLD / 10.0)
-                is->frame_last_filter_delay = 0;
-            *p_tb = av_buffersink_get_time_base(vf_ctx->filt_out);
-            ret = on_video_picture_output(ffp, frame, *p_tb, *p_frame_rate, is);
-            if (is->videoq.serial != is->viddec.pkt_serial)
-                break;
-        }
-        return ret;
-    } else {
-        return on_video_picture_output(ffp, frame, *p_tb, *p_frame_rate, is);
-    }
 }
 
 static int ffplay_video_thread(void *arg)
@@ -2815,7 +2278,7 @@ static int ffplay_video_thread(void *arg)
 #if CONFIG_VIDEO_AVFILTER
         ret = ffp_video_filter_process(ffp, &vf_ctx, frame, &frame_rate, &tb);
 #else
-        ret = on_video_picture_output(ffp, frame, tb, frame_rate, is);
+        ret = ffp_on_video_picture_output(ffp, frame, tb, frame_rate, is);
         av_frame_unref(frame);
 #endif
         if (ret < 0)
@@ -2902,11 +2365,11 @@ static int synchronize_audio(VideoState *is, int nb_samples)
     int wanted_nb_samples = nb_samples;
 
     /* if not master, then we try to remove or add samples to correct the clock */
-    if (get_master_sync_type(is) != AV_SYNC_AUDIO_MASTER) {
+    if (ffp_get_master_sync_type(is) != AV_SYNC_AUDIO_MASTER) {
         double diff, avg_diff;
         int min_nb_samples, max_nb_samples;
 
-        diff = get_clock_with_delay(&is->audclk) - get_master_clock_with_delay(is);
+        diff = ffp_get_clock_with_delay(&is->audclk) - ffp_get_master_clock_with_delay(is);
 
         if (!isnan(diff) && fabs(diff) < AV_NOSYNC_THRESHOLD) {
             is->audio_diff_cum = diff + is->audio_diff_avg_coef * is->audio_diff_cum;
@@ -3197,15 +2660,15 @@ static double consume_audio_buffer(FFPlayer *ffp, double diff)
             pts = is->audio_clock - (double)(audio_write_buf_size) / is->audio_tgt.bytes_per_sec - SDL_AoutGetLatencySeconds(ffp->aout);
         }
         
-        set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
-        sync_clock_to_slave(&is->extclk, &is->audclk);
+        ffp_set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
+        ffp_sync_clock_to_slave(&is->extclk, &is->audclk);
         
         //when use step play mode,we use video pts sync audio,so drop the behind audio.
-        double video_pts = is->step ? is->vidclk.pts : get_clock_with_delay(&is->vidclk);
+        double video_pts = is->step ? is->vidclk.pts : ffp_get_clock_with_delay(&is->vidclk);
         if (!isnan(video_pts)) {
             //audio pts is behind,need fast forwad,otherwise cause video picture delay and not smoothly!
             double threshold = is->step ? AV_SYNC_THRESHOLD_MIN : AV_SYNC_THRESHOLD_MAX;
-            double delta = video_pts - pts - get_clock_extral_delay(&is->audclk);
+            double delta = video_pts - pts - ffp_get_clock_extral_delay(&is->audclk);
             if (delta > threshold) {
                 av_log(NULL, AV_LOG_INFO, "audio is behind:%0.3f\n", delta);
                 return delta;
@@ -3272,12 +2735,12 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
         //(step_on_seeking=1) 恰恰最需要门控静音，否则音频会在此漏出。
         //呈现位置参考：优先 vidclk；seek 刚完成、首帧视频未解出时 vidclk 仍为 NaN，
         //改用 extclk(seek 时已被设为目标位置、门控期间仅被 vidclk 同步)，避免该窗口漏出音频。
-        double ref = get_clock(&is->vidclk);
+        double ref = ffp_get_clock(&is->vidclk);
         if (isnan(ref))
-            ref = get_clock(&is->extclk);
+            ref = ffp_get_clock(&is->extclk);
         if (!isnan(ref)
             && !ffp_stream_covers_ts(is->audio_st, (int64_t)(ref * AV_TIME_BASE))) {
-            double aclk = get_clock(&is->audclk);
+            double aclk = ffp_get_clock(&is->audclk);
             if (isnan(aclk) || aclk > ref) {
                 memset(stream, 0, len);
                 update_sample_display(ffp, NULL, -1);
@@ -3355,21 +2818,21 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
                 //none audio frame,already used out. is->audio_clock is the lastest audio frame pts and audio_write_buf_size is audio_buf_size(512 = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size).
                 //use last pts and increase by audio callback eated bytes.
                 pts = is->audclk.pts + (double)(len_want) / is->audio_tgt.bytes_per_sec;
-                set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
-                sync_clock_to_slave(&is->extclk, &is->audclk);
+                ffp_set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
+                ffp_sync_clock_to_slave(&is->extclk, &is->audclk);
             }
         } else {
             int audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
             pts = is->audio_clock - (double)(audio_write_buf_size) / is->audio_tgt.bytes_per_sec - SDL_AoutGetLatencySeconds(ffp->aout);
             
-            set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
-            sync_clock_to_slave(&is->extclk, &is->audclk);
+            ffp_set_clock_at(&is->audclk, pts, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
+            ffp_sync_clock_to_slave(&is->extclk, &is->audclk);
             
             //when use step play mode,we use video pts sync audio,so drop the behind audio.
             if (is->step && is->video_stream >= 0 && is->viddec.finished != is->videoq.serial && is->auddec.finished != is->audioq.serial && 0 == is->audio_accurate_seek_req) {
                 double video_pts = is->vidclk.pts;
                 double threshold = AV_SYNC_THRESHOLD_MIN;
-                double diff = video_pts - get_clock(&is->audclk) - get_clock_extral_delay(&is->audclk);
+                double diff = video_pts - ffp_get_clock(&is->audclk) - ffp_get_clock_extral_delay(&is->audclk);
                 int auto_drop = !isnan(video_pts) && diff > threshold;
                 if (auto_drop) {
                     av_log(NULL, AV_LOG_INFO, "drop audio for step,diff:%f\n", diff);
@@ -3399,7 +2862,7 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
     if (is->latest_audio_seek_load_serial == is->audio_clock_serial) {
         int latest_audio_seek_load_serial = __atomic_exchange_n(&(is->latest_audio_seek_load_serial), -1, memory_order_seq_cst);
         if (latest_audio_seek_load_serial == is->audio_clock_serial) {
-            if (get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER) {
+            if (ffp_get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER) {
                 ffp_notify_msg2(ffp, FFP_MSG_AUDIO_SEEK_RENDERING_START, 1);
             } else {
                 ffp_notify_msg2(ffp, FFP_MSG_AUDIO_SEEK_RENDERING_START, 0);
@@ -3495,308 +2958,6 @@ static int audio_open(FFPlayer *opaque, AVChannelLayout *wanted_channel_layout, 
 
     SDL_AoutSetDefaultLatencySeconds(ffp->aout, ((double)(2 * spec.size)) / audio_hw_params->bytes_per_sec);
     return spec.size;
-}
-
-#ifdef __APPLE__
-//static enum AVPixelFormat get_hw_format(AVCodecContext *ctx,
-//                                        const enum AVPixelFormat *pix_fmts)
-//{
-//    const enum AVPixelFormat supported_fmts[] = {AV_PIX_FMT_VIDEOTOOLBOX,AV_PIX_FMT_NV12,AV_PIX_FMT_YUV420P,AV_PIX_FMT_UYVY422,AV_PIX_FMT_ARGB,AV_PIX_FMT_0RGB,AV_PIX_FMT_BGRA,AV_PIX_FMT_BGR0};
-//    
-//    for (const enum AVPixelFormat *p = pix_fmts; *p != AV_PIX_FMT_NONE; p++) {
-//        for (int i = 0; i < sizeof(supported_fmts) / sizeof(enum AVPixelFormat); i++) {
-//            if (*p == supported_fmts[i])
-//                return *p;
-//        }
-//    }
-//    
-//    return AV_PIX_FMT_NONE;
-//}
-
-static int hw_decoder_init(AVCodecContext * ctx, const AVCodecHWConfig* config) {
-    int err = 0;
-    AVBufferRef *hw_device_ctx = NULL;
-    if ((err = av_hwdevice_ctx_create(&hw_device_ctx, config->device_type, NULL, NULL, 0)) < 0) {
-        ALOGE("create mac HW device failed for type: %d\n", config->device_type);
-        return err;
-    }
-    //硬解初始化失败自动降级到软解优化：避免硬解出错等到 avcodec_send_packet 时检测到错误再给上层抛事件后重启的弯路
-    /*
-     Format videotoolbox_vld chosen by get_format().
-     Format videotoolbox_vld requires hwaccel vp9_videotoolbox initialisation.
-     VideoToolbox decoder for this format not found.
-     Failed setup for format videotoolbox_vld: hwaccel initialisation returned error:-65537
-     Format videotoolbox_vld not usable, retrying get_format() without it.
-     Picture size 0x0 is invalid
-     Failed to initialize decoder for 3840x2160 @ 62
-     avcodec_send_packet failed:Invalid data found when processing input(-1094995529).
-     */
-    //ctx->get_format = get_hw_format;
-    //创建hw_device_ctx传给解码器上下文，必须在avcodec_open2之前并且之后不能修改
-    ctx->hw_device_ctx = hw_device_ctx;
-    return err;
-}
-#endif
-
-#if defined(__ANDROID__)
-#include <libavcodec/mediacodec.h>
-#include <libavutil/hwcontext.h>
-#include <libavutil/hwcontext_mediacodec.h>
-#include "ijksdl/android/ijksdl_android_jni.h"
-#include "ijksdl/android/ijksdl_vout_android_vulkan.h"
-
-/*
- * FFmpeg 把 MediaCodec 实现成独立解码器（h264_mediacodec / hevc_mediacodec ...），
- * 原生解码器（h264 等）的 hw_configs 里并不包含它，所以硬解必须换用这些解码器。
- */
-static const char *ffp_android_mediacodec_decoder_name(enum AVCodecID id)
-{
-    switch (id) {
-    case AV_CODEC_ID_H264:       return "h264_mediacodec";
-    case AV_CODEC_ID_HEVC:       return "hevc_mediacodec";
-    case AV_CODEC_ID_AV1:        return "av1_mediacodec";
-    case AV_CODEC_ID_MPEG2VIDEO: return "mpeg2_mediacodec";
-    case AV_CODEC_ID_MPEG4:      return "mpeg4_mediacodec";
-    default:                     return NULL;
-    }
-}
-
-/* 该 codec 是否被用户打开硬解（对应 ijkplayer 的 mediacodec-* 选项语义）。 */
-static int ffp_android_mediacodec_wanted(FFPlayer *ffp, enum AVCodecID id)
-{
-    if (!ffp || !ffp_android_mediacodec_decoder_name(id))
-        return 0;
-    if (ffp->mediacodec_all_videos)
-        return 1;
-
-    switch (id) {
-    case AV_CODEC_ID_H264:       return ffp->mediacodec_avc;
-    case AV_CODEC_ID_HEVC:       return ffp->mediacodec_hevc;
-    case AV_CODEC_ID_MPEG2VIDEO: return ffp->mediacodec_mpeg2;
-    case AV_CODEC_ID_MPEG4:      return ffp->mediacodec_mpeg4;
-    default:                     return 0;
-    }
-}
-
-/* 硬解时只接受 MediaCodec 输出格式，解码结果留在 GPU 侧。 */
-static enum AVPixelFormat get_hw_format_mediacodec(AVCodecContext *ctx,
-                                                   const enum AVPixelFormat *pix_fmts)
-{
-    (void)ctx;
-    for (const enum AVPixelFormat *p = pix_fmts; *p != AV_PIX_FMT_NONE; p++) {
-        if (*p == AV_PIX_FMT_MEDIACODEC)
-            return *p;
-    }
-    return AV_PIX_FMT_NONE;
-}
-
-/* hw_device_ctx 最后一次 unref 时回收我们持有的 Surface global ref。 */
-static void mediacodec_device_free(AVHWDeviceContext *ctx)
-{
-    AVMediaCodecDeviceContext *hwctx = ctx->hwctx;
-    JNIEnv *env = NULL;
-
-    if (hwctx && hwctx->surface && JNI_OK == SDL_JNI_SetupThreadEnv(&env))
-        (*env)->DeleteGlobalRef(env, hwctx->surface);
-
-    if (hwctx)
-        hwctx->surface = NULL;
-    ctx->user_opaque = NULL;
-}
-
-/*
- * 给 avctx 挂上 MediaCodec 硬解：
- * - 解码输出目标是渲染器内部的 AImageReader Surface（零拷贝的源头）
- * - get_format 选定 AV_PIX_FMT_MEDIACODEC，帧不落 CPU 内存
- * 返回 0 表示已启用，非 0 表示保持软解。
- */
-static int ffp_android_mediacodec_init(FFPlayer *ffp, AVCodecContext *avctx, const AVCodec *codec)
-{
-    if (!ffp->vout || !SDL_VoutAndroid_IsMediaCodecSupported(ffp->vout)) {
-        ALOGW("android: mediacodec zero-copy unsupported by vout\n");
-        return -1;
-    }
-
-    /* The external-texture path is SDR RGBA. Preserve HDR precision by using
-     * software decode/tone mapping instead of silently sampling it as SDR. */
-    if (SDL_VoutAndroid_IsOpenGLES3(ffp->vout) &&
-        (avctx->colorspace == AVCOL_SPC_BT2020_NCL ||
-         avctx->colorspace == AVCOL_SPC_BT2020_CL ||
-         avctx->color_trc == AVCOL_TRC_SMPTE2084 ||
-         avctx->color_trc == AVCOL_TRC_ARIB_STD_B67)) {
-        ALOGI("android: ES3 HDR stream uses software tone mapping\n");
-        return -1;
-    }
-
-    enum AVHWDeviceType type = av_hwdevice_find_type_by_name("mediacodec");
-    if (type == AV_HWDEVICE_TYPE_NONE)
-        return -1;
-
-    const AVCodecHWConfig *config = NULL;
-    for (int i = 0;; i++) {
-        const AVCodecHWConfig *node = avcodec_get_hw_config(codec, i);
-        if (!node)
-            break;
-        if ((node->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) &&
-            node->device_type == type) {
-            config = node;
-            break;
-        }
-    }
-    if (!config) {
-        ALOGI("android: %s does not support mediacodec\n", codec->name);
-        return -1;
-    }
-
-    JNIEnv *env = NULL;
-    if (JNI_OK != SDL_JNI_SetupThreadEnv(&env))
-        return -1;
-
-    jobject surface = SDL_VoutAndroid_GetMediaCodecSurface(env, ffp->vout);
-    if (!surface)
-        return -1;
-
-    AVBufferRef *device_ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_MEDIACODEC);
-    if (!device_ref) {
-        (*env)->DeleteLocalRef(env, surface);
-        return -1;
-    }
-
-    AVHWDeviceContext *dev_ctx = (AVHWDeviceContext *) device_ref->data;
-    AVMediaCodecDeviceContext *hwctx = dev_ctx->hwctx;
-    hwctx->surface = (*env)->NewGlobalRef(env, surface);
-    (*env)->DeleteLocalRef(env, surface);
-    if (!hwctx->surface) {
-        av_buffer_unref(&device_ref);
-        return -1;
-    }
-
-    /* FFmpeg 解码时会自行再取一份 global ref；这一份由我们在 device 释放时回收。 */
-    dev_ctx->free = mediacodec_device_free;
-
-    if (av_hwdevice_ctx_init(device_ref) < 0) {
-        av_buffer_unref(&device_ref);
-        return -1;
-    }
-
-    avctx->hw_device_ctx = device_ref;
-    avctx->get_format = get_hw_format_mediacodec;
-    return 0;
-}
-#endif
-
-static int check_stream_specifier(AVFormatContext *s, AVStream *st, const char *spec)
-{
-    int ret = avformat_match_stream_specifier(s, st, spec);
-    if (ret < 0)
-        av_log(s, AV_LOG_ERROR, "Invalid stream specifier: %s.\n", spec);
-    return ret;
-}
-
-int filter_codec_opts(const AVDictionary *opts, enum AVCodecID codec_id,
-                      AVFormatContext *s, AVStream *st, const AVCodec *codec,
-                      AVDictionary **dst, AVDictionary **opts_used)
-{
-    AVDictionary    *ret = NULL;
-    int            flags = s->oformat ? AV_OPT_FLAG_ENCODING_PARAM
-                                      : AV_OPT_FLAG_DECODING_PARAM;
-    char          prefix = 0;
-    const AVClass    *cc = avcodec_get_class();
-
-    switch (st->codecpar->codec_type) {
-    case AVMEDIA_TYPE_VIDEO:
-        prefix  = 'v';
-        flags  |= AV_OPT_FLAG_VIDEO_PARAM;
-        break;
-    case AVMEDIA_TYPE_AUDIO:
-        prefix  = 'a';
-        flags  |= AV_OPT_FLAG_AUDIO_PARAM;
-        break;
-    case AVMEDIA_TYPE_SUBTITLE:
-        prefix  = 's';
-        flags  |= AV_OPT_FLAG_SUBTITLE_PARAM;
-        break;
-    default:
-        av_log(NULL, AV_LOG_DEBUG, "filter_codec_opts igore media type:%d\n",st->codecpar->codec_type);
-        break;
-    }
-    const AVDictionaryEntry *t = NULL;
-#if IS_FFMPEG_6
-    while ((t = av_dict_iterate(opts, t)))
-#else
-    while ((t = av_dict_get(opts, "", t, AV_DICT_IGNORE_SUFFIX)))
-#endif
-    {
-        const AVClass *priv_class;
-        char *p = strchr(t->key, ':');
-        int used = 0;
-
-        /* check stream specification in opt name */
-        if (p) {
-            int err = check_stream_specifier(s, st, p + 1);
-            if (err < 0) {
-                av_dict_free(&ret);
-                return err;
-            } else if (!err)
-                continue;
-
-            *p = 0;
-        }
-
-        if (av_opt_find(&cc, t->key, NULL, flags, AV_OPT_SEARCH_FAKE_OBJ) ||
-            !codec ||
-            ((priv_class = codec->priv_class) &&
-             av_opt_find(&priv_class, t->key, NULL, flags,
-                         AV_OPT_SEARCH_FAKE_OBJ))) {
-            av_dict_set(&ret, t->key, t->value, 0);
-            used = 1;
-        } else if (t->key[0] == prefix &&
-                 av_opt_find(&cc, t->key + 1, NULL, flags,
-                             AV_OPT_SEARCH_FAKE_OBJ)) {
-            av_dict_set(&ret, t->key + 1, t->value, 0);
-            used = 1;
-        }
-
-        if (p)
-            *p = ':';
-
-        if (used && opts_used)
-            av_dict_set(opts_used, t->key, "", 0);
-    }
-
-    *dst = ret;
-    return 0;
-}
-
-int setup_find_stream_info_opts(AVFormatContext *s,
-                                AVDictionary *local_codec_opts,
-                                AVDictionary ***dst)
-{
-    int ret;
-    AVDictionary **opts;
-
-    *dst = NULL;
-
-    if (!s->nb_streams)
-        return 0;
-
-    opts = av_calloc(s->nb_streams, sizeof(*opts));
-    if (!opts)
-        return AVERROR(ENOMEM);
-
-    for (int i = 0; i < s->nb_streams; i++) {
-        ret = filter_codec_opts(local_codec_opts, s->streams[i]->codecpar->codec_id,
-                                s, s->streams[i], NULL, &opts[i], NULL);
-        if (ret < 0)
-            goto fail;
-    }
-    *dst = opts;
-    return 0;
-fail:
-    for (int i = 0; i < s->nb_streams; i++)
-        av_dict_free(&opts[i]);
-    av_freep(&opts);
-    return ret;
 }
 
 static void _ijkmeta_set_stream(FFPlayer* ffp, int type, int stream)
@@ -3942,7 +3103,7 @@ reopen_android_decoder:
     //for AVPacket opaque_ref
     avctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
 #endif
-    ret = filter_codec_opts(ffp->codec_opts, avctx->codec_id, ic, st, (AVCodec *)codec, &opts, NULL);
+    ret = ffp_filter_codec_opts(ffp->codec_opts, avctx->codec_id, ic, st, (AVCodec *)codec, &opts, NULL);
     if (ret < 0)
         goto fail;
     if (!av_dict_get(opts, "threads", NULL, 0))
@@ -3967,7 +3128,7 @@ reopen_android_decoder:
             }
         }
         
-        if (config && hw_decoder_init(avctx, config) == 0) {
+        if (config && ffp_hw_decoder_init(avctx, config) == 0) {
             ALOGI("try use videotoolbox accel\n");
         }
     }
@@ -4074,7 +3235,7 @@ retry_android_software:
                     goto fail;
                 is->audio_filter_src.fmt            = avctx->sample_fmt;
                 SDL_LockMutex(ffp->af_mutex);
-                if ((ret = configure_audio_filters(ffp, ffp->afilters, 0)) < 0) {
+                if ((ret = ffp_configure_audio_filters(ffp, ffp->afilters, 0)) < 0) {
                     SDL_UnlockMutex(ffp->af_mutex);
                     goto fail;
                 }
@@ -4119,7 +3280,7 @@ retry_android_software:
             }
             if ((ret = decoder_start(&is->auddec, audio_thread, ffp, "ff_audio_dec")) < 0)
                 goto out;
-            update_master_sync_type(ffp, 1);
+            ffp_update_master_sync_type(ffp, 1);
             SDL_AoutPauseAudio(ffp->aout, 0);
             _ijkmeta_set_stream(ffp, avctx->codec_type, stream_index);
         }
@@ -4265,7 +3426,7 @@ static void auto_decide_buffer_size(FFPlayer *ffp)
         } else {
             buffer_size = (DEFAULT_QUEUE_SIZE + MAX_QUEUE_SIZE) / 2;
         }
-        double audio_delay = ffp->is->audio_st ? get_clock_extral_delay(&ffp->is->audclk) : 0;
+        double audio_delay = ffp->is->audio_st ? ffp_get_clock_extral_delay(&ffp->is->audclk) : 0;
         ffp->dcc.max_buffer_size = buffer_size + fabs(audio_delay) * DEFAULT_QUEUE_SIZE;
         av_log(NULL, AV_LOG_INFO, "auto decide max buffer size:%dMB\n",ffp->dcc.max_buffer_size/1024/1024);
     }
@@ -4277,7 +3438,7 @@ static double max_buffer_size(FFPlayer *ffp)
     double audio_delay = 0.0;
     
     if (ffp->is) {
-        audio_delay = ffp->is->audio_st ? get_clock_extral_delay(&ffp->is->audclk) : 0;
+        audio_delay = ffp->is->audio_st ? ffp_get_clock_extral_delay(&ffp->is->audclk) : 0;
     }
     return ffp->dcc.max_buffer_size + fabs(audio_delay) * DEFAULT_QUEUE_SIZE;
 }
@@ -4374,7 +3535,7 @@ static void handle_seek_req(FFPlayer *ffp)
     VideoState *is = ffp->is;
     int64_t seek_target_origin = is->seek_pos;
     int64_t seek_target = is->seek_pos;
-    double audio_delay = is->audio_st ? get_clock_extral_delay(&is->audclk) : 0;
+    double audio_delay = is->audio_st ? ffp_get_clock_extral_delay(&is->audclk) : 0;
     //当音轨提前时，为了显示视频画面，所以比正常时间点往前偏移 audio_delay
     if (audio_delay < 0) {
         seek_target += audio_delay * AV_TIME_BASE;
@@ -4454,9 +3615,9 @@ static void handle_seek_req(FFPlayer *ffp)
     }
     if (ret >= 0) {
         if (is->seek_flags & AVSEEK_FLAG_BYTE) {
-            set_clock(&is->extclk, NAN, 0);
+            ffp_set_clock(&is->extclk, NAN, 0);
         } else {
-            set_clock(&is->extclk, seek_target_origin / (double)AV_TIME_BASE, 0);
+            ffp_set_clock(&is->extclk, seek_target_origin / (double)AV_TIME_BASE, 0);
         }
         
         is->latest_video_seek_load_serial = is->videoq.serial;
@@ -4628,7 +3789,7 @@ static int read_thread(void *arg)
         AVDictionary **opts;
         int orig_nb_streams = ic->nb_streams;
 
-        err = setup_find_stream_info_opts(ic, ffp->codec_opts, &opts);
+        err = ffp_setup_find_stream_info_opts(ic, ffp->codec_opts, &opts);
         if (err < 0) {
             av_log(NULL, AV_LOG_ERROR,
                    "Error setting up avformat_find_stream_info() options\n");
@@ -5259,9 +4420,9 @@ static VideoState *stream_open(FFPlayer *ffp, const char *filename, AVInputForma
         ffp->enable_accurate_seek = 0;
     }
 
-    init_clock(&is->vidclk, &is->videoq.serial, "video");
-    init_clock(&is->audclk, &is->audioq.serial, "audio");
-    init_clock(&is->extclk, &is->extclk.clock_serial, "etx");
+    ffp_init_clock(&is->vidclk, &is->videoq.serial, "video");
+    ffp_init_clock(&is->audclk, &is->audioq.serial, "audio");
+    ffp_init_clock(&is->extclk, &is->extclk.clock_serial, "etx");
     is->audio_clock_serial = -1;
     is->audio_clock = NAN;
     if (ffp->startup_volume < 0)
@@ -5276,7 +4437,7 @@ static VideoState *stream_open(FFPlayer *ffp, const char *filename, AVInputForma
     is->play_mutex = SDL_CreateMutex();
     is->accurate_seek_mutex = SDL_CreateMutex();
     ffp->is = is;
-    update_master_sync_type(ffp, 0);
+    ffp_update_master_sync_type(ffp, 0);
     is->pause_req = !ffp->start_on_prepared;
 
     is->video_refresh_tid = SDL_CreateThreadEx(&is->_video_refresh_tid, video_refresh_thread, ffp, "ff_vout");
@@ -5915,7 +5076,7 @@ long ffp_get_current_position_l(FFPlayer *ffp)
         start_diff = fftime_to_milliseconds(start_time);
 
     int64_t pos = 0;
-    double pos_clock = get_master_clock(is);
+    double pos_clock = ffp_get_master_clock(is);
     /*
      #111 Fix B1: 音视频起止不对齐时，主时钟(音频)在某些区间不代表真实进度：
        - 音频已结束(end-early)：audclk 以墙钟空跑，不再是真实位置；
@@ -5925,7 +5086,7 @@ long ffp_get_current_position_l(FFPlayer *ffp)
      音频覆盖且未结束→保持 audclk，零回归。
      */
     if (is->audio_st && is->video_st && !isnan(pos_clock)) {
-        double v = get_clock(&is->vidclk);
+        double v = ffp_get_clock(&is->vidclk);
         if (!isnan(v)) {
             int audio_done = (is->auddec.finished == is->audioq.serial);
             int audio_covers_here = ffp_stream_covers_ts(is->audio_st, (int64_t)(v * AV_TIME_BASE));
@@ -5938,7 +5099,7 @@ long ffp_get_current_position_l(FFPlayer *ffp)
             pos = fftime_to_milliseconds(is->seek_pos);
         } else {
             //when audio stream is over,use video clock position as current position
-            pos_clock = get_clock(&is->vidclk);
+            pos_clock = ffp_get_clock(&is->vidclk);
             if (isnan(pos_clock)) {
                 pos = fftime_to_milliseconds(is->seek_pos);
             } else {
@@ -6633,7 +5794,7 @@ void ffp_set_audio_extra_delay(FFPlayer *ffp, const float delay)
     VideoState *is = ffp->is;
     if (!is)
         return;
-    set_clock_extral_delay(&is->audclk, delay);
+    ffp_set_clock_extral_delay(&is->audclk, delay);
 }
 
 float ffp_get_audio_extra_delay(FFPlayer *ffp)
@@ -6643,7 +5804,7 @@ float ffp_get_audio_extra_delay(FFPlayer *ffp)
     VideoState *is = ffp->is;
     if (!is)
         return 0.0f;
-    return get_clock_extral_delay(&is->audclk);
+    return ffp_get_clock_extral_delay(&is->audclk);
 }
 
 void ffp_set_subtitle_extra_delay(FFPlayer *ffp, const float delay, int64_t * need_seek)
