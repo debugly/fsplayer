@@ -71,9 +71,34 @@ int  ffp_video_filter_process(FFPlayer *ffp, FFVideoFilterContext **pctx,
 int  ffp_configure_audio_filters(FFPlayer *ffp, const char *afilters, int force_output_format);
 #endif
 
-/* Video output callback invoked by ff_ffplay_filter.c (defined in ff_ffplay.c) */
+/* =========================================================================
+ * Audio decode & output pipeline (ff_ffplay_audio.c)
+ * ========================================================================= */
+int    ffp_audio_thread(void *arg);
+int    ffp_audio_open(FFPlayer *opaque, AVChannelLayout *wanted_channel_layout,
+                      int wanted_sample_rate, struct AudioParams *audio_hw_params);
+void   ffp_update_sample_display(FFPlayer *ffp, uint8_t *samples, int samples_size);
+double ffp_consume_audio_buffer(FFPlayer *ffp, double diff);
+
+/* =========================================================================
+ * Video decode & refresh pipeline (ff_ffplay_video.c)
+ * ========================================================================= */
+int  ffp_video_thread_run(void *arg);
+int  ffp_video_refresh_thread(void *arg);
+int  ffp_get_z_rotate_degrees(AVStream *video_st);
+void ffp_calculate_accurate_seek_drop_diff(FFPlayer *ffp);
 int  ffp_on_video_picture_output(FFPlayer *ffp, AVFrame *frame, AVRational tb,
                                  AVRational frame_rate, void *opaque);
+
+/* =========================================================================
+ * Core player helpers shared across modules (ff_ffplay.c)
+ * ========================================================================= */
+int  ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtitle *sub);
+int  ffp_stream_covers_ts(AVStream *st, int64_t ts);
+void ffp_audio_statistic_l(FFPlayer *ffp);
+void ffp_video_statistic_l(FFPlayer *ffp);
+int  ffp_apply_subtitle_stream_change(FFPlayer *ffp);
+void ffp_stream_update_pause_l(FFPlayer *ffp);
 
 /* =========================================================================
  * Hardware decoder & codec options (ff_ffplay_hwdec.c)

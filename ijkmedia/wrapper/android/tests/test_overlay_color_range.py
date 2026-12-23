@@ -20,7 +20,7 @@ def function(source, signature):
 # with the actual FFmpeg types and only the SDL_Vout fields they use.
 def conversion_source():
     vout = (MEDIA / "ijksdl/ijksdl_vout.c").read_text()
-    player = (MEDIA / "ijkplayer/ff_ffplay.c").read_text()
+    player = (MEDIA / "ijkplayer/ff_ffplay_video.c").read_text()
     converter_type = vout[vout.index("typedef struct _SDL_Image_Converter"):
                           vout.index("}_SDL_Image_Converter;") + len("}_SDL_Image_Converter;")]
     return """
