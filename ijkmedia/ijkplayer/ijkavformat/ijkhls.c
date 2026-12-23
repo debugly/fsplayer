@@ -2497,8 +2497,13 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
                     }
 
                     tb = get_timebase(pls);
-                    ts_diff = av_rescale_rnd(pkt_ts, AV_TIME_BASE,
-                                            tb.den, AV_ROUND_DOWN) -
+                    /*
+                     * Match c->first_timestamp's rounding (av_rescale_q, nearest).
+                     * Rounding down here caused a 1 us mismatch against seg_start_ts
+                     * when pkt_ts does not land on an exact microsecond boundary,
+                     * dropping the segment's leading keyframe. Also respects tb.num.
+                     */
+                    ts_diff = av_rescale_q(pkt_ts, tb, AV_TIME_BASE_Q) -
                             pls->seek_timestamp;
                     if (ts_diff >= 0 && (pls->seek_flags  & AVSEEK_FLAG_ANY ||
                                         pls->pkt->flags & AV_PKT_FLAG_KEY)) {
@@ -2603,9 +2608,10 @@ static int hls_read_seek(AVFormatContext *s, int stream_index,
     first_timestamp = c->first_timestamp == AV_NOPTS_VALUE ?
                       0 : c->first_timestamp;
 
-    seek_timestamp = av_rescale_rnd(timestamp, AV_TIME_BASE,
-                                    s->streams[stream_index]->time_base.den,
-                                    AV_ROUND_DOWN);
+    seek_timestamp = av_rescale_q_rnd(timestamp,
+                                      s->streams[stream_index]->time_base,
+                                      AV_TIME_BASE_Q,
+                                      AV_ROUND_DOWN);
 
     duration = s->duration == AV_NOPTS_VALUE ?
                0 : s->duration;
