@@ -179,7 +179,7 @@ int ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtit
 #if FFP_APPLE_MOBILE_HWDEC_RECOVERY
         // Consume the request atomically; cache inspection stays on this thread.
         if (d->avctx->codec_type == AVMEDIA_TYPE_VIDEO && ffp->is &&
-            __atomic_exchange_n(&ffp->is->video_restart_from_keyframe_req, 0, memory_order_acq_rel)) {
+            __atomic_exchange_n(&ffp->is->video_restart_from_keyframe_req, 0, __ATOMIC_ACQ_REL)) {
             if (d->queue->serial == d->pkt_serial)
                 decoder_replay_cached_keyframe(d);
         }
