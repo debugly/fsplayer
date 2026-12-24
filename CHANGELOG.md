@@ -2,6 +2,7 @@
 
 - feat(player): reuse buffered packets on seek (#116)
 - refactor(player): split ff_ffplay.c into modular compilation units (clock, filter, hwdec, audio, video, decoder, demux, api)
+- fix(hls): align seek ts_diff rounding with first_timestamp (#117)
 
 ## tag 1.1.5
 
