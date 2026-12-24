@@ -75,10 +75,7 @@
 #include "ijksdl/ijksdl_gpu.h"
 #include <stdatomic.h>
 #if defined(__ANDROID__)
-#include "ijksoundtouch/ijksoundtouch_wrap.h"
 #include "ijksdl/android/ijksdl_vout_android_vulkan.h"
-#elif defined(__APPLE__)
-#include <TargetConditionals.h>
 #endif
 
 #ifndef AV_CODEC_FLAG2_FAST
@@ -87,15 +84,6 @@
 
 #ifndef AV_CODEC_CAP_DR1
 #define AV_CODEC_CAP_DR1 CODEC_CAP_DR1
-#endif
-
-// FIXME: 9 work around NDKr8e or gcc4.7 bug
-// isnan() may not recognize some double NAN, so we test both double and float
-#if defined(__ANDROID__)
-#ifdef isnan
-#undef isnan
-#endif
-#define isnan(x) __builtin_isnan((double)(x))
 #endif
 
 #if defined(__ANDROID__)

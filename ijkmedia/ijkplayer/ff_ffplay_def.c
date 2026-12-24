@@ -75,7 +75,9 @@ int decoder_start(Decoder *d, int (*fn)(void *), void *arg, const char *name)
 
 void decoder_destroy(Decoder *d)
 {
+#if defined(__ANDROID__)
     av_bsf_free(&d->bsf);
+#endif
 #if FFP_APPLE_MOBILE_HWDEC_RECOVERY
     decoder_kpkt_cache_reset(d);
     av_freep(&d->kpkt_cache);
@@ -85,6 +87,7 @@ void decoder_destroy(Decoder *d)
     avcodec_free_context(&d->avctx);
 }
 
+#if defined(__ANDROID__)
 /*
  * 把 avctx->extradata 从 AVCC（MP4 的 avcC 记录）换成等价的 Annex-B
  * （start code + SPS/PPS）。
@@ -226,6 +229,7 @@ int decoder_bsf_init(Decoder *d, AVCodecContext *avctx, AVStream *st)
            filter->name, d->bsf_insert_aud);
     return 0;
 }
+#endif /* defined(__ANDROID__) */
 
 #if FFP_APPLE_MOBILE_HWDEC_RECOVERY
 /*

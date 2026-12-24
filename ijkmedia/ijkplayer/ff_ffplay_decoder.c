@@ -157,8 +157,6 @@ static int decoder_replay_cached_keyframe(Decoder *d)
         return 0;
 
     avcodec_flush_buffers(d->avctx);
-    if (d->bsf)
-        av_bsf_flush(d->bsf);
     av_packet_unref(d->pkt);
     d->packet_pending = 0;
     d->replay_discard_through_pts = d->last_output_pts;
@@ -286,8 +284,10 @@ int ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtit
                 if (ret == AVERROR_EOF) {
                     d->finished = d->pkt_serial;
                     avcodec_flush_buffers(d->avctx);
+#if defined(__ANDROID__)
                     if (d->bsf)
                         av_bsf_flush(d->bsf);
+#endif
                     status = 0;
                     goto abort_end;
                 }
@@ -343,8 +343,10 @@ int ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtit
                     
                 if (old_serial != d->pkt_serial) {
                     avcodec_flush_buffers(d->avctx);
+#if defined(__ANDROID__)
                     if (d->bsf)
                         av_bsf_flush(d->bsf);
+#endif
                     d->finished = 0;
                     d->hw_failed_count = 0;
 #if FFP_APPLE_MOBILE_HWDEC_RECOVERY
@@ -414,6 +416,7 @@ int ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtit
                 fd->pkt_pos = d->pkt->pos;
             }
 #endif
+#if defined(__ANDROID__)
             if (d->bsf) {
                 int bsf_ret = av_bsf_send_packet(d->bsf, d->pkt);
                 if (bsf_ret < 0) {
@@ -429,13 +432,12 @@ int ffp_decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtit
                     av_packet_unref(d->pkt);
                     continue;
                 }
-                #if defined(__ANDROID__)
                 if (d->bsf_insert_aud && packet_prepend_aud(d->pkt) < 0) {
                     av_packet_unref(d->pkt);
                     continue;
                 }
-                #endif
             }
+#endif
             int send = avcodec_send_packet(d->avctx, d->pkt);
             if (send == AVERROR(EAGAIN)) {
                 av_log(d->avctx, AV_LOG_ERROR, "Receive_frame and send_packet both returned EAGAIN, which is an API violation.\n");

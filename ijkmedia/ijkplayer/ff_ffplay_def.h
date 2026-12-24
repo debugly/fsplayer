@@ -48,7 +48,9 @@
 #include "libavutil/samplefmt.h"
 #include "libavutil/time.h"
 #include "libavformat/avformat.h"
+#if defined(__ANDROID__)
 #include "libavcodec/bsf.h"
+#endif
 #include "libswscale/swscale.h"
 #include "libavutil/opt.h"
 #include "libswresample/swresample.h"
@@ -243,9 +245,11 @@ typedef struct Decoder {
     int bfsc_ret;
     uint8_t *bfsc_data;
 
+#if defined(__ANDROID__)
     /* 见 decoder_bsf_init：补齐解码器要求的码流封装（MP4 的 AVCC -> Annex-B） */
     AVBSFContext *bsf;
     int bsf_insert_aud;
+#endif
 
 
     SDL_cond *empty_queue_cond;
@@ -859,8 +863,10 @@ inline static void ffp_remove_msg(FFPlayer *ffp, int what) {
 
 int decoder_init(Decoder *d, AVCodecContext *avctx, PacketQueue *queue, SDL_cond *empty_queue_cond);
 int decoder_start(Decoder *d, int (*fn)(void *), void *arg, const char *name);
+#if defined(__ANDROID__)
 int decoder_bsf_init(Decoder *d, AVCodecContext *avctx, AVStream *st);
 int decoder_extradata_annexb(AVCodecContext *avctx, AVStream *st);
+#endif
 void decoder_destroy(Decoder *d);
 void decoder_abort(Decoder *d, FrameQueue *fq);
 

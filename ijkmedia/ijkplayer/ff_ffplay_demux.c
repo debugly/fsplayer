@@ -547,12 +547,14 @@ retry_android_software:
             if (!ffp->node_vdec)
                 goto fail;
         }
+#if defined(__ANDROID__)
         /*
          * MP4 的 AVCC -> MediaCodec 要的 Annex-B 由这里自己挂的过滤器完成
          * （avcodec_open2 内部那份在 MP4 上不生效，见 decoder_bsf_init）。
          */
         if (strstr(codec->name, "_mediacodec"))
             decoder_bsf_init(&is->viddec, avctx, st);
+#endif
 
         if ((ret = decoder_start(&is->viddec, ffp_video_thread_run, ffp, "ff_video_dec")) < 0)
             goto out;
@@ -1688,6 +1690,7 @@ VideoState *ffp_stream_open(FFPlayer *ffp, const char *filename, AVInputFormat *
         goto fail;
     }
 
+#if defined(__ANDROID__)
     if (ffp->async_init_decoder && !ffp->video_disable && ffp->video_mime_type && strlen(ffp->video_mime_type) > 0
                     && ffp->mediacodec_default_name && strlen(ffp->mediacodec_default_name) > 0) {
         if (ffp->mediacodec_all_videos || ffp->mediacodec_avc || ffp->mediacodec_hevc || ffp->mediacodec_mpeg2) {
@@ -1695,6 +1698,7 @@ VideoState *ffp_stream_open(FFPlayer *ffp, const char *filename, AVInputFormat *
             ffp->node_vdec = ffpipeline_init_video_decoder(ffp->pipeline, ffp);
         }
     }
+#endif
     is->initialized_decoder = 1;
 
     return is;
