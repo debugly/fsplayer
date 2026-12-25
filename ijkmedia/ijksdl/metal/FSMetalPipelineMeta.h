@@ -47,7 +47,7 @@ static inline NSData *FSMetalCopyEDRAttachment(CVPixelBufferRef pixelBuffer, CFS
 /// (BT.2020 color matrix). Does not allocate a full FSMetalPipelineMeta.
 + (BOOL)isHDRContentWithPixelBuffer:(CVPixelBufferRef)pixelBuffer;
 
-- (NSString *)description:(BOOL)displayHDR;
+- (NSString *)description:(FSHDRDisplayMode)displayHDR;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -209,7 +209,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^pictureInPictureRestoreUIHandler)(void (^completionHandler)(BOOL restored));
 #endif
 
-#pragma mark KVO properties
 @property (nonatomic, readonly) FSMonitor *monitor;
 
 @end
