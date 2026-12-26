@@ -62,9 +62,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setSwsOptionIntValue:       (int64_t)value forKey:(NSString *)key;
 - (void)setPlayerOptionIntValue:    (int64_t)value forKey:(NSString *)key;
 
+- (NSString * _Nullable)formatOptionValueForKey:(NSString *)key;
+
++ (NSString * _Nullable)systemHTTPProxyForURL:(NSURL *)url;
++ (NSString * _Nullable)systemHTTPProxyForURL:(NSURL *)url fromSettings:(NSDictionary * _Nullable)settings;
+
 @property(nonatomic) BOOL showHudView;
 //append extra protocol whitelist
 @property(nonatomic, copy) NSString *protocolWhitelist;
+/// 是否自动使用系统 HTTP/HTTPS 代理（未手动设置 format-opt `http_proxy` 时生效）。默认 NO。
+@property(nonatomic) BOOL useSystemProxy;
 //setup audio session use AVAudioSessionCategoryPlayback, observer and handle interrupt event on iOS platform
 @property(nonatomic) BOOL automaticallySetupAudioSession;
 #if !TARGET_OS_TV

@@ -23,6 +23,7 @@
  */
 
 #import "FSOptions.h"
+#import <CFNetwork/CFNetwork.h>
 #include "ijkplayer/apple/ijkplayer_apple.h"
 #include "libavutil/dict.h"
 
@@ -59,6 +60,7 @@
     [options setFormatOptionValue:FS_DEFAULT_WHITELIST forKey:@"protocol_whitelist"];
     
     options.showHudView = NO;
+    options.useSystemProxy = NO;
     
     options.automaticallySetupAudioSession = YES;
     options.currentPlaybackTimeNotificationInterval = 0;
@@ -177,11 +179,128 @@
     [self setOptionIntValue:value forKey:key ofCategory:kIJKFFOptionCategoryPlayer];
 }
 
+- (NSString * _Nullable)formatOptionValueForKey:(NSString *)key
+{
+    if (!key)
+        return nil;
+    id value = _formatOptions[key];
+    return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
++ (BOOL)fs_host:(NSString *)host matchesExceptionPattern:(NSString *)pattern
+{
+    if ([pattern isEqualToString:host]) {
+        return YES;
+    }
+    if ([pattern hasPrefix:@"*"]) {
+        NSString *suffix = [pattern substringFromIndex:1];
+        return suffix.length == 0 || [host hasSuffix:suffix];
+    }
+    if ([pattern hasPrefix:@"."]) {
+        NSString *bare = [pattern substringFromIndex:1];
+        return [host isEqualToString:bare] || [host hasSuffix:pattern];
+    }
+    if ([pattern hasSuffix:@".*"]) {
+        NSString *prefix = [pattern substringToIndex:pattern.length - 1];
+        return [host hasPrefix:prefix];
+    }
+    if ([pattern containsString:@"/"]) {
+        NSString *baseIP = [[pattern componentsSeparatedByString:@"/"] firstObject];
+        if ([baseIP isEqualToString:@"127.0.0.0"] && [host hasPrefix:@"127."]) return YES;
+        if ([baseIP isEqualToString:@"10.0.0.0"] && [host hasPrefix:@"10."]) return YES;
+        if ([baseIP isEqualToString:@"192.168.0.0"] && [host hasPrefix:@"192.168."]) return YES;
+        if ([baseIP isEqualToString:@"169.254.0.0"] && [host hasPrefix:@"169.254."]) return YES;
+    }
+    return NO;
+}
+
++ (NSString * _Nullable)systemHTTPProxyForURL:(NSURL *)url
+{
+    if (!url)
+        return nil;
+    CFDictionaryRef settingsRef = CFNetworkCopySystemProxySettings();
+    if (!settingsRef)
+        return nil;
+    NSDictionary *settings = (__bridge_transfer NSDictionary *)settingsRef;
+    return [self systemHTTPProxyForURL:url fromSettings:settings];
+}
+
++ (NSString * _Nullable)systemHTTPProxyForURL:(NSURL *)url fromSettings:(NSDictionary * _Nullable)settings
+{
+    if (!url || !settings)
+        return nil;
+
+    NSString *scheme = url.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])
+        return nil;
+
+    NSString *host = url.host.lowercaseString;
+    if (host.length == 0)
+        return nil;
+
+    if ([host isEqualToString:@"localhost"] ||
+        [host isEqualToString:@"127.0.0.1"] ||
+        [host isEqualToString:@"::1"] ||
+        [host isEqualToString:@"[::1]"]) {
+        return nil;
+    }
+
+    // Use string literal keys so iOS/tvOS/macOS all compile cleanly (kCFNetworkProxiesHTTPS* / ExceptionsList are macOS-only symbols).
+    NSArray *exceptions = settings[@"ExceptionsList"];
+    if ([exceptions isKindOfClass:[NSArray class]]) {
+        for (id entry in exceptions) {
+            if (![entry isKindOfClass:[NSString class]])
+                continue;
+            NSString *pattern = [(NSString *)entry stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+            if (pattern.length == 0)
+                continue;
+            if ([self fs_host:host matchesExceptionPattern:pattern]) {
+                return nil;
+            }
+        }
+    }
+
+    NSString *proxyHost = nil;
+    NSNumber *proxyPort = nil;
+
+    if ([scheme isEqualToString:@"https"]) {
+        NSNumber *httpsEnabled = settings[@"HTTPSEnable"];
+        if ([httpsEnabled boolValue]) {
+            NSString *candidateHost = settings[@"HTTPSProxy"];
+            NSNumber *candidatePort = settings[@"HTTPSPort"];
+            if ([candidateHost isKindOfClass:[NSString class]] && candidateHost.length > 0 &&
+                [candidatePort isKindOfClass:[NSNumber class]] && candidatePort.integerValue > 0) {
+                proxyHost = candidateHost;
+                proxyPort = candidatePort;
+            }
+        }
+    }
+
+    if (!proxyHost || !proxyPort) {
+        NSNumber *httpEnabled = settings[@"HTTPEnable"];
+        if ([httpEnabled boolValue]) {
+            NSString *candidateHost = settings[@"HTTPProxy"];
+            NSNumber *candidatePort = settings[@"HTTPPort"];
+            if ([candidateHost isKindOfClass:[NSString class]] && candidateHost.length > 0 &&
+                [candidatePort isKindOfClass:[NSNumber class]] && candidatePort.integerValue > 0) {
+                proxyHost = candidateHost;
+                proxyPort = candidatePort;
+            }
+        }
+    }
+
+    if (!proxyHost || !proxyPort)
+        return nil;
+
+    return [NSString stringWithFormat:@"http://%@:%ld", proxyHost, (long)proxyPort.integerValue];
+}
+
 - (void)setProtocolWhitelist:(NSString *)protocolWhitelist
 {
     if ([_protocolWhitelist isEqualToString:protocolWhitelist]) {
         return;
     }
+    _protocolWhitelist = [protocolWhitelist copy];
     NSString *whitelist;
     //ijkmp_set_option(_mediaPlayer,FSMP_OPT_CATEGORY_FORMAT,"safe", 0);
     if (protocolWhitelist.length > 0) {

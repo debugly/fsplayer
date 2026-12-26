@@ -81,6 +81,7 @@ targets:
       - sdk: VideoToolbox.framework
       - sdk: CoreMedia.framework
       - sdk: Security.framework
+      - sdk: CFNetwork.framework
       - sdk: libz.tbd
       - sdk: libbz2.tbd
       - sdk: libiconv.tbd
@@ -213,6 +214,7 @@ targets:
       - sdk: VideoToolbox.framework
       - sdk: CoreMedia.framework
       - sdk: Security.framework
+      - sdk: CFNetwork.framework
       - sdk: libz.tbd
       - sdk: libbz2.tbd
       - sdk: libiconv.tbd
@@ -319,6 +321,7 @@ targets:
       - sdk: VideoToolbox.framework
       - sdk: CoreMedia.framework
       - sdk: Security.framework
+      - sdk: CFNetwork.framework
       - sdk: libz.tbd
       - sdk: libbz2.tbd
       - sdk: libiconv.tbd

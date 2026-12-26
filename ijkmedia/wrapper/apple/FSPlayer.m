@@ -368,6 +368,29 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     
     [options applyTo:_mediaPlayer];
     
+    NSString *activeProxy = [options formatOptionValueForKey:@"http_proxy"];
+    if (activeProxy.length == 0 && options.useSystemProxy && content.length > 0) {
+        NSURL *contentURL = [NSURL URLWithString:content];
+        if (contentURL) {
+            activeProxy = [FSOptions systemHTTPProxyForURL:contentURL];
+            if (activeProxy.length > 0) {
+                ijkmp_set_option(_mediaPlayer, FSMP_OPT_CATEGORY_FORMAT, "http_proxy", [activeProxy UTF8String]);
+            }
+        }
+    }
+    if (activeProxy.length > 0) {
+        NSString *whitelist = [options formatOptionValueForKey:@"protocol_whitelist"];
+        if (whitelist.length == 0) {
+            whitelist = @"concat,http,tcp,https,crypto,tls,file,bluray,smb2,dvd,rtmp,rtsp,rtp,srtp,udp";
+        }
+        NSArray<NSString *> *protos = [whitelist componentsSeparatedByString:@","];
+        if (![protos containsObject:@"httpproxy"]) {
+            whitelist = [whitelist stringByAppendingString:@",httpproxy"];
+            ijkmp_set_option(_mediaPlayer, FSMP_OPT_CATEGORY_FORMAT, "protocol_whitelist", [whitelist UTF8String]);
+        }
+        [self setHudValue:[NSString stringWithFormat:@"http-proxy: %@", activeProxy] forKey:@"http-proxy"];
+    }
+    
     // init extra
     _keepScreenOnWhilePlaying = YES;
     [self setScreenOn:YES];

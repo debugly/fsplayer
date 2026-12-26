@@ -36,6 +36,7 @@
   "frameworks": [
     "AVFoundation",
     "AudioToolbox",
+    "CFNetwork",
     "CoreMedia",
     "CoreVideo",
     "VideoToolbox",
