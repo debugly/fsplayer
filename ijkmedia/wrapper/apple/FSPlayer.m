@@ -60,11 +60,6 @@ static void (^_logHandler)(FSLogLevel level, NSString *tag, NSString *msg);
 
 @property (nonatomic, copy) NSString *content;
 
-#if !TARGET_OS_TV
-// 画中画激活状态（对外 readonly，见 FSPlayer.h）
-@property (nonatomic, readwrite) BOOL isPictureInPictureActive;
-#endif
-
 @end
 
 
@@ -139,8 +134,18 @@ static void (^_logHandler)(FSLogLevel level, NSString *tag, NSString *msg);
 
 @end
 #if !TARGET_OS_TV
-API_AVAILABLE(macos(12.0), ios(15.0))
+PIP_API_AVAILABLE
 @interface FSPlayer () <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate>
+// 画中画激活状态（对外 readonly，见 FSPlayer.h）
+@property (nonatomic, readwrite) BOOL isPictureInPictureActive;
+@property (nonatomic, assign) BOOL pictureInPictureEnabled;
+@property (nonatomic, assign) BOOL pipStartPending;
+@property (nonatomic, assign) BOOL pipDestroyOnStop;
+@property (nonatomic, strong) AVPictureInPictureController *pipController;
+@property (nonatomic, strong) AVPictureInPictureControllerContentSource *pipContentSource;
+- (void)syncPictureInPicturePlaybackState PIP_API_AVAILABLE;
+- (void)teardownPictureInPicture PIP_API_AVAILABLE;
+- (void)pictureInPictureStateDidChange:(BOOL)active error:(nullable NSError *)error PIP_API_AVAILABLE;
 @end
 #endif
 
@@ -171,13 +176,6 @@ API_AVAILABLE(macos(12.0), ios(15.0))
     BOOL _appPlaybackSuspended;
     BOOL _resumePlaybackOnForeground;
     BOOL _resumePlaybackAfterPrepare;
-#endif
-#if !TARGET_OS_TV
-    BOOL _pictureInPictureEnabled;
-    BOOL _pipStartPending;
-    BOOL _pipDestroyOnStop;
-    AVPictureInPictureController *_pipController;
-    AVPictureInPictureControllerContentSource *_pipContentSource;
 #endif
     int _enableAccurateSeek;
     BOOL _canUpdateAccurateSeek;
@@ -309,7 +307,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     _canUpdateAccurateSeek = YES;
     _playbackTimeNotifiInterval = options.currentPlaybackTimeNotificationInterval;
 #if !TARGET_OS_TV
-    _pictureInPictureEnabled = options.pictureInPictureEnabled;
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        self.pictureInPictureEnabled = options.pictureInPictureEnabled;
+    }
 #endif
     
     memset(&_asyncStat, 0, sizeof(_asyncStat));
@@ -477,7 +477,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     FSPlayerSafeDestroy(self, NO);
 
 #if !TARGET_OS_TV
-    [self teardownPictureInPicture];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self teardownPictureInPicture];
+    }
 #endif
 
     av_log(NULL, AV_LOG_DEBUG, "FSPlayer dealloc\n");
@@ -578,7 +580,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     ijkmp_start(_mediaPlayer);
 #if !TARGET_OS_TV
     // 同步画中画窗口的播放/暂停按钮与进度推进
-    [self syncPictureInPicturePlaybackState];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self syncPictureInPicturePlaybackState];
+    }
 #endif
 }
 
@@ -594,7 +598,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
 
     ijkmp_pause(_mediaPlayer);
 #if !TARGET_OS_TV
-    [self syncPictureInPicturePlaybackState];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self syncPictureInPicturePlaybackState];
+    }
 #endif
 }
 
@@ -610,7 +616,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
 
 #if !TARGET_OS_TV
     // 停止播放时同步退出画中画，避免留下一个不再更新的画中画窗口
-    [self stopPictureInPicture];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self stopPictureInPicture];
+    }
 #endif
 
     [self setScreenOn:NO];
@@ -627,7 +635,9 @@ static void FSPlayerSafeDestroy(FSPlayer *player, BOOL synchronous) {
     // FSPlayerSafeDestroy会异步调用ijkmp_stop，这里需要及时更新下
     void (^finishShutdown)(void) = ^{
 #if !TARGET_OS_TV
-        [self destroyPictureInPictureController];
+        if (@available(iOS 15.0, macOS 12.0, *)) {
+            [self destroyPictureInPictureController];
+        }
 #endif
         [self updateAndNotifyPlaybackScheduleWithState:MP_STATE_STOPPED];
     };
@@ -913,7 +923,9 @@ void ffp_apple_log_extra_print(int level, const char *tag, const char *fmt, ...)
     }
 #if !TARGET_OS_TV
     // 播放结束/出错/暂停等状态变化后，刷新画中画窗口的播放按钮与进度（进度条停住）。
-    [self syncPictureInPicturePlaybackState];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self syncPictureInPicturePlaybackState];
+    }
 #endif
 }
 
@@ -1902,7 +1914,9 @@ inline static void fillMetaInternal(NSMutableDictionary *meta, IjkMediaMeta *raw
             _seeking = NO;
 #if !TARGET_OS_TV
             // seek 后把新的播放位置同步给画中画窗口的进度条
-            [self syncPictureInPicturePlaybackState];
+            if (@available(iOS 15.0, macOS 12.0, *)) {
+                [self syncPictureInPicturePlaybackState];
+            }
 #endif
             break;
         }
@@ -2522,8 +2536,10 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 - (void)applicationWillResignActive
 {
 #if TARGET_OS_IOS
-    if (self.isPictureInPictureActive)
-        return;
+    if (@available(iOS 15.0, *)) {
+        if (self.isPictureInPictureActive)
+            return;
+    }
 #endif
     if (!_pauseOnBackgroundAndResumeOnForeground || _appPlaybackSuspended)
         return;
@@ -2596,24 +2612,21 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 
 - (BOOL)isPictureInPictureSupported
 {
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        if (![AVPictureInPictureController isPictureInPictureSupported]) {
-            return NO;
-        }
-        UIView<FSVideoRenderingProtocol> *view = (UIView<FSVideoRenderingProtocol> *)self.view;
-        return view != nil && [view respondsToSelector:@selector(preparePictureInPicture)];
+    if (![AVPictureInPictureController isPictureInPictureSupported]) {
+        return NO;
     }
-    return NO;
+    UIView<FSVideoRenderingProtocol> *view = (UIView<FSVideoRenderingProtocol> *)self.view;
+    return view != nil && [view respondsToSelector:@selector(preparePictureInPicture)];
 }
 
 /// 准备画中画内容层与控制器（幂等），失败返回 NO。
 - (BOOL)preparePictureInPictureController
 {
-    if (!_pictureInPictureEnabled || !_mediaPlayer) {
+    if (!self.pictureInPictureEnabled || !_mediaPlayer) {
         return NO;
     }
-    if (_pipController) {
-        _pipDestroyOnStop = NO;
+    if (self.pipController) {
+        self.pipDestroyOnStop = NO;
         return YES;
     }
     if (![self isPictureInPictureSupported]) {
@@ -2630,75 +2643,68 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
         av_log(NULL, AV_LOG_ERROR, "FSPlayer: picture in picture content layer is nil\n");
         return NO;
     }
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        AVPictureInPictureControllerContentSource *source =
-            [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:(AVSampleBufferDisplayLayer *)contentLayer
-                                                                              playbackDelegate:self];
-        // 内容源自己留一份强引用：避免系统启动画中画时内容源已释放。
-        _pipContentSource = source;
-        _pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
-        _pipController.delegate = self;
+    AVPictureInPictureControllerContentSource *source =
+        [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:(AVSampleBufferDisplayLayer *)contentLayer
+                                                                          playbackDelegate:self];
+    // 内容源自己留一份强引用：避免系统启动画中画时内容源已释放。
+    self.pipContentSource = source;
+    self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
+    self.pipController.delegate = self;
 #if TARGET_OS_IOS
-        _pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
+    self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
 #endif
-        // 进度由播放器维护，画中画窗口不限制用户拖拽方向
-        _pipController.requiresLinearPlayback = NO;
-        av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture controller prepared\n");
-        // 控制器刚建好时同步一次时长/进度/播放状态，避免画中画窗口首次出现时时长为空。
-        [self syncPictureInPicturePlaybackState];
-    }
-    return _pipController != nil;
+    // 进度由播放器维护，画中画窗口不限制用户拖拽方向
+    self.pipController.requiresLinearPlayback = NO;
+    av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture controller prepared\n");
+    // 控制器刚建好时同步一次时长/进度/播放状态，避免画中画窗口首次出现时时长为空。
+    [self syncPictureInPicturePlaybackState];
+    return self.pipController != nil;
 }
 
 - (BOOL)startPictureInPicture
 {
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        if (![self preparePictureInPictureController]) {
-            return NO;
-        }
-        if (_pipStartPending || self.isPictureInPictureActive) {
-            return YES;
-        }
-        // 真机上，新控制器可能已报告 possible，但在创建它的同一轮主队列启动会被忽略。
-        AVPictureInPictureController *controller = _pipController;
-        _pipStartPending = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self->_pipStartPending || controller != self->_pipController) {
-                return;
-            }
-            self->_pipStartPending = NO;
-            if (!self->_mediaPlayer || self.isPictureInPictureActive) {
-                return;
-            }
-            if (!controller.isPictureInPicturePossible) {
-                NSError *error = [NSError errorWithDomain:@"FSPlayer.PictureInPicture" code:1
-                                                 userInfo:@{NSLocalizedDescriptionKey: @"Picture in Picture is currently unavailable"}];
-                [self pictureInPictureStateDidChange:NO error:error];
-                return;
-            }
-            [self syncPictureInPicturePlaybackState];
-            [controller startPictureInPicture];
-        });
+    if (![self preparePictureInPictureController]) {
+        return NO;
+    }
+    if (self.pipStartPending || self.isPictureInPictureActive) {
         return YES;
     }
-    return NO;
+    // 真机上，新控制器可能已报告 possible，但在创建它的同一轮主队列启动会被忽略。
+    AVPictureInPictureController *controller = self.pipController;
+    self.pipStartPending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.pipStartPending || controller != self.pipController) {
+            return;
+        }
+        self.pipStartPending = NO;
+        if (!self->_mediaPlayer || self.isPictureInPictureActive) {
+            return;
+        }
+        if (!controller.isPictureInPicturePossible) {
+            NSError *error = [NSError errorWithDomain:@"FSPlayer.PictureInPicture" code:1
+                                             userInfo:@{NSLocalizedDescriptionKey: @"Picture in Picture is currently unavailable"}];
+            [self pictureInPictureStateDidChange:NO error:error];
+            return;
+        }
+        [self syncPictureInPicturePlaybackState];
+        [controller startPictureInPicture];
+    });
+    return YES;
 }
 
 - (void)stopPictureInPicture
 {
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        _pipStartPending = NO;
-        if (_pipController.isPictureInPictureActive || _pipController.isPictureInPictureSuspended) {
-            [_pipController stopPictureInPicture];
-        }
+    self.pipStartPending = NO;
+    if (self.pipController.isPictureInPictureActive || self.pipController.isPictureInPictureSuspended) {
+        [self.pipController stopPictureInPicture];
     }
 }
 
 - (void)destroyPictureInPictureController
 {
-    _pipStartPending = NO;
-    if (self.isPictureInPictureActive || _pipController.isPictureInPictureActive || _pipController.isPictureInPictureSuspended) {
-        _pipDestroyOnStop = YES;
+    self.pipStartPending = NO;
+    if (self.isPictureInPictureActive || self.pipController.isPictureInPictureActive || self.pipController.isPictureInPictureSuspended) {
+        self.pipDestroyOnStop = YES;
         [self stopPictureInPicture];
     } else {
         [self teardownPictureInPicture];
@@ -2711,49 +2717,45 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 /// controlTimebase，使画中画窗口显示正确的进度/时长。需在主线程调用。
 - (void)syncPictureInPicturePlaybackState
 {
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        if (!_pipController) {
+    if (!self.pipController) {
+        return;
+    }
+    void (^work)(void) = ^{
+        if (!self.pipController) {
             return;
         }
-        void (^work)(void) = ^{
-            if (!self->_pipController) {
-                return;
-            }
-            UIView<FSVideoRenderingProtocol> *view = (UIView<FSVideoRenderingProtocol> *)self.view;
-            if ([view respondsToSelector:@selector(updatePictureInPictureTimebaseWithTime:rate:)]) {
-                [view updatePictureInPictureTimebaseWithTime:self.currentPlaybackTime
-                                                        rate:self.isPlaying ? 1.0f : 0.0f];
-            }
-            [self->_pipController invalidatePlaybackState];
-        };
-        if ([NSThread isMainThread]) {
-            work();
-        } else {
-            dispatch_async(dispatch_get_main_queue(), work);
+        UIView<FSVideoRenderingProtocol> *view = (UIView<FSVideoRenderingProtocol> *)self.view;
+        if ([view respondsToSelector:@selector(updatePictureInPictureTimebaseWithTime:rate:)]) {
+            [view updatePictureInPictureTimebaseWithTime:self.currentPlaybackTime
+                                                    rate:self.isPlaying ? 1.0f : 0.0f];
         }
+        [self.pipController invalidatePlaybackState];
+    };
+    if ([NSThread isMainThread]) {
+        work();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), work);
     }
 }
 
 // 保留旧版公开属性的 getter，兼容已经编译的宿主。
-- (id)pictureInPictureController
+- (id)pictureInPictureController PIP_API_AVAILABLE
 {
-    return _pipController;
+    return self.pipController;
 }
 
 - (void)teardownPictureInPicture
 {
-    _pipStartPending = NO;
-    _pipDestroyOnStop = NO;
     self.isPictureInPictureActive = NO;
-    _pipController.delegate = nil;
-    if (_pipController.isPictureInPictureActive) {
-        [_pipController stopPictureInPicture];
+    self.pipStartPending = NO;
+    self.pipDestroyOnStop = NO;
+    self.pipController.delegate = nil;
+    if (self.pipController.isPictureInPictureActive) {
+        [self.pipController stopPictureInPicture];
     }
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        _pipController.contentSource = nil;
-    }
-    _pipController = nil;
-    _pipContentSource = nil;
+    self.pipController.contentSource = nil;
+    self.pipContentSource = nil;
+    self.pipController = nil;
 }
 
 - (void)pictureInPictureStateDidChange:(BOOL)active error:(nullable NSError *)error
@@ -2769,7 +2771,7 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
             [self applicationWillResignActive];
 #endif
     }
-    if (!active && _pipDestroyOnStop) {
+    if (!active && self.pipDestroyOnStop) {
         [self teardownPictureInPicture];
     }
     NSDictionary *userInfo = error ? @{FSPlayerPictureInPictureErrorUserInfoKey: error} : nil;
@@ -2780,7 +2782,7 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 
 #pragma mark AVPictureInPictureControllerDelegate
 
-- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController
+- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture will start\n");
 #if TARGET_OS_IOS
@@ -2791,22 +2793,22 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     [self pictureInPictureStateDidChange:YES error:nil];
 }
 
-- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture did start\n");
-    if (_pipDestroyOnStop) {
+    if (self.pipDestroyOnStop) {
         [self stopPictureInPicture];
     }
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
-    failedToStartPictureInPictureWithError:(NSError *)error
+    failedToStartPictureInPictureWithError:(NSError *)error PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_ERROR, "FSPlayer: picture in picture failed to start:%s\n", [[error localizedDescription] UTF8String]);
     [self pictureInPictureStateDidChange:NO error:error];
 }
 
-- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController
+- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture will stop\n");
     UIView<FSVideoRenderingProtocol> *view = (UIView<FSVideoRenderingProtocol> *)self.view;
@@ -2815,14 +2817,14 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     }
 }
 
-- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture did stop\n");
     [self pictureInPictureStateDidChange:NO error:nil];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
-    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completionHandler
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completionHandler PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture restore user interface\n");
     // 界面层级由宿主管理：FSPlayer 是播放器对象而非 UIViewController，不能用它去
@@ -2839,7 +2841,7 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 
 #pragma mark AVPictureInPictureSampleBufferPlaybackDelegate
 
-- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture setPlaying:%d\n", (int)playing);
     if (playing) {
@@ -2849,7 +2851,7 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     }
 }
 
-- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)pictureInPictureController
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     NSTimeInterval duration = self.duration;
     if (duration > 0 && isfinite(duration)) {
@@ -2859,14 +2861,14 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
     return kCMTimeRangeInvalid;
 }
 
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)pictureInPictureController
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     return ![self isPlaying];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
                     skipByInterval:(CMTime)skipInterval
-                 completionHandler:(void (^)(void))completionHandler
+                 completionHandler:(void (^)(void))completionHandler PIP_API_AVAILABLE
 {
     NSTimeInterval interval = CMTimeGetSeconds(skipInterval);
     if (isfinite(interval) && interval != 0) {
@@ -2886,18 +2888,20 @@ static int ijkff_audio_samples_callback(void *opaque, int16_t *samples, int samp
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
-           didTransitionToRenderSize:(CMVideoDimensions)newRenderSize
+           didTransitionToRenderSize:(CMVideoDimensions)newRenderSize PIP_API_AVAILABLE
 {
     av_log(NULL, AV_LOG_INFO, "FSPlayer: picture in picture render size:%dx%d\n", newRenderSize.width, newRenderSize.height);
 }
 
-- (BOOL)pictureInPictureControllerShouldProhibitBackgroundAudioPlayback:(AVPictureInPictureController *)pictureInPictureController
+- (BOOL)pictureInPictureControllerShouldProhibitBackgroundAudioPlayback:(AVPictureInPictureController *)pictureInPictureController PIP_API_AVAILABLE
 {
     // 是否继续播放由播放器自己决定（画中画激活期间不会因进后台而暂停）
     return NO;
 }
 
 #endif
+
+#pragma mark - exchange Selected Stream
 
 - (void)exchangeSelectedStream:(int)streamIdx
 {

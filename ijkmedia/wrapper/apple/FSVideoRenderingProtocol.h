@@ -80,6 +80,7 @@ typedef enum : NSUInteger {
 @protocol FSVideoRenderingDelegate;
 
 #define HDR_API_AVAILABLE API_AVAILABLE(macos(10.11), ios(16.0)) API_UNAVAILABLE(tvos, watchos)
+#define PIP_API_AVAILABLE API_AVAILABLE(macos(12.0), ios(15.0)) API_UNAVAILABLE(tvos, watchos)
 
 /// Full rendering controls provided by FSMetalView.
 @protocol FSVideoRenderingProtocol <FSVideoOutputProtocol>
@@ -132,21 +133,21 @@ typedef enum : NSUInteger {
 #if !TARGET_OS_TV
 // ---- 画中画（Picture in Picture，iOS 15+/macOS 12+ 才可用）----
 // 准备画中画内容层（幂等）：创建 AVSampleBufferDisplayLayer 并挂进视图层级。
-// 返回 NO 表示该渲染视图/当前系统不支持画中画；不实现也视为不支持。
-- (BOOL)preparePictureInPicture;
+// 返回 NO 表示该渲染视图不支持画中画；不实现也视为不支持。
+- (BOOL)preparePictureInPicture PIP_API_AVAILABLE;
 // 画中画内容层（AVSampleBufferDisplayLayer）；未准备成功时返回 nil。
-- (nullable CALayer *)pictureInPictureContentLayer;
+- (nullable CALayer *)pictureInPictureContentLayer PIP_API_AVAILABLE;
 // 画中画是否正在运行：YES 时渲染视图应持续把画面喂给内容层。
-@property(nonatomic) BOOL pictureInPictureActive;
+@property(nonatomic) BOOL pictureInPictureActive PIP_API_AVAILABLE;
 // 即将停止画中画：在收起动画前恢复源层几何，active 和持续喂帧保持到 didStop。
-- (void)pictureInPictureWillStop;
+- (void)pictureInPictureWillStop PIP_API_AVAILABLE;
 // 是否允许把画面喂给画中画内容层，默认 YES。
-@property(nonatomic) BOOL pictureInPictureFeedEnabled;
+@property(nonatomic) BOOL pictureInPictureFeedEnabled PIP_API_AVAILABLE;
 // 同步画中画内容层的播放时间轴，供 PiP 窗口显示进度与时长。
 // time 为当前播放位置（秒），rate 为播放速率（播放 1.0 / 暂停 0.0）。
 // 内容层带 controlTimebase：设定 rate 后会自动按墙钟推进，无需逐帧更新。
 // 仅在 -preparePictureInPicture 成功后有效。
-- (void)updatePictureInPictureTimebaseWithTime:(NSTimeInterval)time rate:(float)rate;
+- (void)updatePictureInPictureTimebaseWithTime:(NSTimeInterval)time rate:(float)rate PIP_API_AVAILABLE;
 #endif
 
 @end

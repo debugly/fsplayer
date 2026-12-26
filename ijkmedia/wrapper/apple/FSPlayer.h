@@ -188,25 +188,25 @@ NS_ASSUME_NONNULL_BEGIN
 #if !TARGET_OS_TV
 /// 是否支持画中画：需要 iOS 15.0+/macOS 12.0+、系统与设备支持画中画，
 /// 并且当前渲染视图（默认 FSMetalView）提供画中画内容层。独立于 FSOptions.pictureInPictureEnabled。
-- (BOOL)isPictureInPictureSupported;
+- (BOOL)isPictureInPictureSupported PIP_API_AVAILABLE;
 /// 画中画当前是否激活；进入/退出/启动失败都会发
 /// FSPlayerPictureInPictureStateDidChangeNotification。
-@property (nonatomic, readonly) BOOL isPictureInPictureActive;
+@property (nonatomic, readonly) BOOL isPictureInPictureActive PIP_API_AVAILABLE;
 /// 在主线程预备内容源及控制器，不打开小窗。重复调用可复用控制器。
 /// 要启用后台自动画中画，可在播放视图已显示后调用，建议在首帧就绪时调用。
-- (BOOL)preparePictureInPictureController;
+- (BOOL)preparePictureInPictureController PIP_API_AVAILABLE;
 /// 在主线程取消待启动请求并销毁控制器。小窗已打开时先退出，待停止回调时释放。
-- (void)destroyPictureInPictureController;
+- (void)destroyPictureInPictureController PIP_API_AVAILABLE;
 /// 在主线程请求进入画中画，首次调用会按需准备控制器。返回 YES 表示已受理请求，
 /// 进入或异步启动失败通过 FSPlayerPictureInPictureStateDidChangeNotification 通知。
-- (BOOL)startPictureInPicture;
+- (BOOL)startPictureInPicture PIP_API_AVAILABLE;
 /// 退出画中画并保留控制器。宿主可在退出通知中调用 destroyPictureInPictureController。
-- (void)stopPictureInPicture;
+- (void)stopPictureInPicture PIP_API_AVAILABLE;
 /// 系统请求从画中画恢复 App 界面（用户点了画中画窗口的“返回 App”按钮）时回调。
 /// 宿主应在此恢复自己的播放器界面（例如重新 present 播放页），恢复完成后调用
 /// completionHandler(YES)。未设置时 FSPlayer 直接调用 completionHandler(YES)，不做
 /// 任何界面操作。FSPlayer 不是 UIViewController，不应、也无法代替宿主管理界面层级。
-@property (nonatomic, copy, nullable) void (^pictureInPictureRestoreUIHandler)(void (^completionHandler)(BOOL restored));
+@property (nonatomic, copy, nullable) void (^pictureInPictureRestoreUIHandler)(void (^completionHandler)(BOOL restored)) PIP_API_AVAILABLE;
 #endif
 
 @property (nonatomic, readonly) FSMonitor *monitor;

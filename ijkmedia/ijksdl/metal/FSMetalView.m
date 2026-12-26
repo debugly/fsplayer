@@ -141,7 +141,11 @@ typedef CGRect NSRect;
 @property (atomic) BOOL automaticBackgroundTransparencyActive;
 @property (atomic) BOOL backgroundTransparencyApplied;
 @property (nonatomic) BOOL picturePipelineHasAlpha;
+@end
+
 #if !TARGET_OS_TV
+PIP_API_AVAILABLE
+@interface FSMetalView ()
 // 画中画内容层（AVSampleBufferDisplayLayer）；见 -preparePictureInPicture。
 @property (nonatomic, strong, nullable) AVSampleBufferDisplayLayer *pictureInPictureDisplayLayer;
 // 承载内容层的普通容器视图（贴在渲染视图下方、同尺寸）。不能直接把内容层挂到
@@ -159,8 +163,8 @@ typedef CGRect NSRect;
 // 内容层的播放时间轴：AVKit 用它推算画中画窗口里的当前进度/时长。由 FSPlayer 在
 // 播放/暂停/seek/结束时通过 -updatePictureInPictureTimebaseWithTime:rate: 驱动。
 @property (nonatomic, assign) CMTimebaseRef pictureInPictureTimebase;
-#endif
 @end
+#endif
 
 @implementation FSMetalView
 {
@@ -196,11 +200,13 @@ typedef CGRect NSRect;
 
 #if !TARGET_OS_TV
     // 画中画容器视图是我们加在父视图上的，跟着视图一起回收。
-    [_pictureInPictureContainerView removeFromSuperview];
-    if (_pictureInPictureTimebase) {
-        CMTimebaseSetRate(_pictureInPictureTimebase, 0.0);
-        CFRelease(_pictureInPictureTimebase);
-        _pictureInPictureTimebase = NULL;
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [_pictureInPictureContainerView removeFromSuperview];
+        if (_pictureInPictureTimebase) {
+            CMTimebaseSetRate(_pictureInPictureTimebase, 0.0);
+            CFRelease(_pictureInPictureTimebase);
+            _pictureInPictureTimebase = NULL;
+        }
     }
 #endif
 
@@ -930,10 +936,12 @@ static MTLClearColor FSMetalClearColorForDisplayMode(MTLClearColor color, FSHDRD
 
 #if !TARGET_OS_TV
     // 画中画内容层复用同一份 pixel buffer（解码后只转换一次）。
-    if (frame.videoPicture && [self shouldFeedPictureInPicture]) {
-        [self enqueuePictureInPictureSampleBuffer:frame.videoPicture
-                                     displayWidth:frame.w
-                                    displayHeight:frame.h];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        if (frame.videoPicture && [self shouldFeedPictureInPicture]) {
+            [self enqueuePictureInPictureSampleBuffer:frame.videoPicture
+                                         displayWidth:frame.w
+                                        displayHeight:frame.h];
+        }
     }
 #endif
 
@@ -951,8 +959,10 @@ end:
 
 - (void)displayCurrentFrameWithTimestamp:(const CFTimeInterval)timestamp {
 #if !TARGET_OS_TV
-    if (self.pictureInPictureActive && !self.pictureInPictureStopping) {
-        return;
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        if (self.pictureInPictureActive && !self.pictureInPictureStopping) {
+            return;
+        }
     }
 #endif
     [self.renderSnapshotLock lock];
@@ -987,7 +997,7 @@ end:
 
 #pragma mark - Picture in Picture
 
-- (BOOL)preparePictureInPicture
+- (BOOL)preparePictureInPicture PIP_API_AVAILABLE
 {
     // 挂载 layer 必须在主线程，这里兼容后台线程调用。
     if (![NSThread isMainThread]) {
@@ -1005,51 +1015,47 @@ end:
         [self warmPictureInPictureDisplayLayer];
         return YES;
     }
-    if (@available(iOS 15.0, macOS 12.0, *)) {
-        AVSampleBufferDisplayLayer *layer = [[AVSampleBufferDisplayLayer alloc] init];
-        layer.videoGravity = AVLayerVideoGravityResizeAspect;
-        // 层本身透明：opacity 为 0 时不可见，因此透明背景（Alpha 视频）特性不受影响。
-        layer.backgroundColor = [UIColor clearColor].CGColor;
-        layer.opacity = 0.0;
-        // 给内容层挂一个 controlTimebase：AVKit 据此推算画中画窗口的当前进度与总时长
-        // （配合 FSPlayer 返回的 timeRangeForPlayback）。没有它时画中画窗口不显示时长/进度条。
-        // 时间与速率由 FSPlayer 通过 -updatePictureInPictureTimebaseWithTime:rate: 驱动。
-        if (!self.pictureInPictureTimebase) {
-            CMTimebaseRef timebase = NULL;
-            if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &timebase) == noErr && timebase) {
-                CMTimebaseSetTime(timebase, kCMTimeZero);
-                CMTimebaseSetRate(timebase, 0.0);
-                self.pictureInPictureTimebase = timebase; // 本对象持有 +1，dealloc 释放
-            }
+    AVSampleBufferDisplayLayer *layer = [[AVSampleBufferDisplayLayer alloc] init];
+    layer.videoGravity = AVLayerVideoGravityResizeAspect;
+    // 层本身透明：opacity 为 0 时不可见，因此透明背景（Alpha 视频）特性不受影响。
+    layer.backgroundColor = [UIColor clearColor].CGColor;
+    layer.opacity = 0.0;
+    // 给内容层挂一个 controlTimebase：AVKit 据此推算画中画窗口的当前进度与总时长
+    // （配合 FSPlayer 返回的 timeRangeForPlayback）。没有它时画中画窗口不显示时长/进度条。
+    // 时间与速率由 FSPlayer 通过 -updatePictureInPictureTimebaseWithTime:rate: 驱动。
+    if (!self.pictureInPictureTimebase) {
+        CMTimebaseRef timebase = NULL;
+        if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &timebase) == noErr && timebase) {
+            CMTimebaseSetTime(timebase, kCMTimeZero);
+            CMTimebaseSetRate(timebase, 0.0);
+            self.pictureInPictureTimebase = timebase; // 本对象持有 +1，dealloc 释放
         }
-        if (self.pictureInPictureTimebase) {
-            layer.controlTimebase = self.pictureInPictureTimebase; // 层另持一份引用
-        }
-        // 用一个普通容器视图承载内容层：AVKit 会给内容层建 host view 并按父层坐标算它自己的
-        // frame，挂在 CAMetalLayer 下会算出 NaN（AppKit 直接 “Invalid view geometry: x is
-        // NaN” 崩掉）。容器贴在渲染视图下面，屏幕上被 Metal 层盖住，看不出两份画面。
-        UIView *container = [[UIView alloc] initWithFrame:self.frame];
-#if TARGET_OS_OSX
-        container.wantsLayer = YES;
-#else
-        container.userInteractionEnabled = NO;
-#endif
-        container.layer.backgroundColor = [UIColor clearColor].CGColor;
-        [container.layer addSublayer:layer];
-        self.pictureInPictureContainerView = container;
-        self.pictureInPictureDisplayLayer = layer;
-        [self updatePictureInPictureSuperview];
-        [self updatePictureInPictureLayerFrame];
-        self.pictureInPictureFeedEnabled = YES;
-        [self warmPictureInPictureDisplayLayer];
-        ALOGI("FSMetalView: picture in picture content layer prepared, size:%.0fx%.0f\n", self.bounds.size.width, self.bounds.size.height);
-        return YES;
     }
-    ALOGW("FSMetalView: picture in picture requires iOS 15.0/macOS 12.0 or later\n");
-    return NO;
+    if (self.pictureInPictureTimebase) {
+        layer.controlTimebase = self.pictureInPictureTimebase; // 层另持一份引用
+    }
+    // 用一个普通容器视图承载内容层：AVKit 会给内容层建 host view 并按父层坐标算它自己的
+    // frame，挂在 CAMetalLayer 下会算出 NaN（AppKit 直接 “Invalid view geometry: x is
+    // NaN” 崩掉）。容器贴在渲染视图下面，屏幕上被 Metal 层盖住，看不出两份画面。
+    UIView *container = [[UIView alloc] initWithFrame:self.frame];
+#if TARGET_OS_OSX
+    container.wantsLayer = YES;
+#else
+    container.userInteractionEnabled = NO;
+#endif
+    container.layer.backgroundColor = [UIColor clearColor].CGColor;
+    [container.layer addSublayer:layer];
+    self.pictureInPictureContainerView = container;
+    self.pictureInPictureDisplayLayer = layer;
+    [self updatePictureInPictureSuperview];
+    [self updatePictureInPictureLayerFrame];
+    self.pictureInPictureFeedEnabled = YES;
+    [self warmPictureInPictureDisplayLayer];
+    ALOGI("FSMetalView: picture in picture content layer prepared, size:%.0fx%.0f\n", self.bounds.size.width, self.bounds.size.height);
+    return YES;
 }
 
-- (void)warmPictureInPictureDisplayLayer
+- (void)warmPictureInPictureDisplayLayer PIP_API_AVAILABLE
 {
     // 先喂一帧“当前画面”：AVKit 建 host view 时要靠这一帧拿到视频尺寸算几何，
     // 内容层完全没画面时它算出的是 NaN，AppKit 校验几何直接崩。
@@ -1072,12 +1078,12 @@ end:
     self.pictureInPictureWarmFrames = 3;
 }
 
-- (nullable CALayer *)pictureInPictureContentLayer
+- (nullable CALayer *)pictureInPictureContentLayer PIP_API_AVAILABLE
 {
     return self.pictureInPictureDisplayLayer;
 }
 
-- (void)setPictureInPictureActive:(BOOL)pictureInPictureActive
+- (void)setPictureInPictureActive:(BOOL)pictureInPictureActive PIP_API_AVAILABLE
 {
     if (_pictureInPictureActive == pictureInPictureActive) {
         return;
@@ -1134,7 +1140,7 @@ end:
     ALOGI("FSMetalView: picture in picture %s\n", pictureInPictureActive ? "activated" : "deactivated");
 }
 
-- (void)pictureInPictureWillStop
+- (void)pictureInPictureWillStop PIP_API_AVAILABLE
 {
 #if TARGET_OS_OSX
     [self logPictureInPictureStopGeometry:@"willStop-before"];
@@ -1161,16 +1167,20 @@ end:
 #if TARGET_OS_OSX
 - (void)viewDidMoveToSuperview {
     [super viewDidMoveToSuperview];
-    [self updatePictureInPictureSuperview];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self updatePictureInPictureSuperview];
+    }
 }
 #else
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
-    [self updatePictureInPictureSuperview];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self updatePictureInPictureSuperview];
+    }
 }
 #endif
 
-- (void)updatePictureInPictureSuperview {
+- (void)updatePictureInPictureSuperview PIP_API_AVAILABLE {
     UIView *container = self.pictureInPictureContainerView;
     if (!container) {
         return;
@@ -1189,7 +1199,7 @@ end:
     }
 }
 
-- (void)updatePictureInPictureLayerFrame
+- (void)updatePictureInPictureLayerFrame PIP_API_AVAILABLE
 {
     AVSampleBufferDisplayLayer *layer = self.pictureInPictureDisplayLayer;
     if (!layer) {
@@ -1225,7 +1235,7 @@ end:
 
 #if TARGET_OS_OSX
 
-- (CGRect)pictureInPictureInlineVideoRect:(CGRect)bounds
+- (CGRect)pictureInPictureInlineVideoRect:(CGRect)bounds PIP_API_AVAILABLE
 {
     // 与 AVKit 使用同一份 sample buffer 格式，包含 clean aperture 与像素宽高比。
     // 整个 view 可能比视频宽；把它当源层尺寸会产生透明边，再被较窄的镜像宿主裁切。
@@ -1250,7 +1260,7 @@ end:
     return AVMakeRectWithAspectRatioInsideRect(size, bounds);
 }
 
-- (void)logPictureInPictureStopGeometry:(NSString *)phase
+- (void)logPictureInPictureStopGeometry:(NSString *)phase PIP_API_AVAILABLE
 {
     CALayer *source = self.pictureInPictureDisplayLayer;
     CALayer *presentation = source.presentationLayer;
@@ -1268,7 +1278,7 @@ end:
     }
 }
 
-- (void)samplePictureInPictureStopGeometry:(NSUInteger)sample
+- (void)samplePictureInPictureStopGeometry:(NSUInteger)sample PIP_API_AVAILABLE
 {
     [self logPictureInPictureStopGeometry:[NSString stringWithFormat:@"animation-%lu", (unsigned long)sample]];
     if (!self.pictureInPictureStopping || sample >= 40) {
@@ -1287,7 +1297,7 @@ end:
 // 放大窗口才看到更多。下面反向修正该宿主视图，使其 autoresizing 跟随窗口。
 // 依赖 AVKit 私有视图类名，属脆弱绕法；类名匹配失败时安全退出（恢复为原生 1:1 行为）。
 
-- (void)schedulePictureInPictureWindowLayoutFixes
+- (void)schedulePictureInPictureWindowLayoutFixes PIP_API_AVAILABLE
 {
     // PiP 面板(PIPPanel)异步出现，且 4K/HDR 解码较重时 AVKit 要 ~2.5s 才建出内容视图树，
     // 固定短延迟(<1s)会全部跑在空视图树上而白做。改为有界轮询：每 0.2s 一次、最多 ~8s，
@@ -1295,7 +1305,7 @@ end:
     [self retryPictureInPictureWindowLayoutFix:0 appliedCount:0];
 }
 
-- (void)retryPictureInPictureWindowLayoutFix:(int)attempt appliedCount:(int)appliedCount
+- (void)retryPictureInPictureWindowLayoutFix:(int)attempt appliedCount:(int)appliedCount PIP_API_AVAILABLE
 {
     if (!self.pictureInPictureActive || self.pictureInPictureStopping) {
         return;
@@ -1313,7 +1323,7 @@ end:
     }
 }
 
-- (void)pictureInPictureHostWindowDidResize:(NSNotification *)notification
+- (void)pictureInPictureHostWindowDidResize:(NSNotification *)notification PIP_API_AVAILABLE
 {
     if (!self.pictureInPictureActive) {
         return;
@@ -1336,7 +1346,7 @@ end:
 }
 
 // 返回 YES 表示本次确实找到并修正了至少一个承载视频的 DisplayLayer 视图。
-- (BOOL)performPictureInPictureWindowLayoutFix
+- (BOOL)performPictureInPictureWindowLayoutFix PIP_API_AVAILABLE
 {
     if (!self.pictureInPictureActive || self.pictureInPictureStopping) {
         return NO;
@@ -1376,7 +1386,7 @@ end:
 // 2) 镜像只取内容层的“尺寸”、不关心它在容器里的“位置”，因此把缩小后的层在容器里居中摆放：
 //    PiP 窗口镜像照常填满，AVKit 画在原窗口上的“正在画中画”占位图也回到中间（放左下角
 //    会导致占位图偏到左下）。
-- (void)resizePictureInPictureSourceLayerTo:(CGSize)size
+- (void)resizePictureInPictureSourceLayerTo:(CGSize)size PIP_API_AVAILABLE
 {
     if (size.width < 1 || size.height < 1) {
         return;
@@ -1399,7 +1409,7 @@ end:
 
 // 递归让所有承载视频的 DisplayLayer 视图填满各自父视图并开启 autoresize；返回修正的视图数。
 // 先改父、再递归子，保证子视图读到的 superview.bounds 已是修正后的尺寸。
-- (int)fillPictureInPictureDisplayViews:(NSView *)view
+- (int)fillPictureInPictureDisplayViews:(NSView *)view PIP_API_AVAILABLE
 {
     int count = 0;
     for (NSView *sub in view.subviews) {
@@ -1428,7 +1438,7 @@ end:
     return count;
 }
 
-- (nullable NSView *)firstDisplayLayerViewIn:(NSView *)view
+- (nullable NSView *)firstDisplayLayerViewIn:(NSView *)view PIP_API_AVAILABLE
 {
     for (NSView *sub in view.subviews) {
         if ([NSStringFromClass([sub class]) containsString:@"DisplayLayer"]) {
@@ -1442,7 +1452,7 @@ end:
     return nil;
 }
 
-- (nullable NSWindow *)findPictureInPictureWindow
+- (nullable NSWindow *)findPictureInPictureWindow PIP_API_AVAILABLE
 {
     for (NSWindow *w in [NSApplication sharedApplication].windows) {
         NSString *cls = NSStringFromClass([w class]);
@@ -1455,7 +1465,7 @@ end:
 }
 
 // 一次性诊断：打印所有窗口与 PiP 面板子视图树（类名 + frame）+ 内容层几何。
-- (void)dumpPictureInPictureHierarchy
+- (void)dumpPictureInPictureHierarchy PIP_API_AVAILABLE
 {
     NSLog(@"[PiP-DIAG] ===== windows =====");
     for (NSWindow *w in [NSApplication sharedApplication].windows) {
@@ -1475,7 +1485,7 @@ end:
           layer.videoGravity, NSStringFromClass([layer.superlayer class]));
 }
 
-- (void)dumpViewTree:(NSView *)view depth:(int)depth
+- (void)dumpViewTree:(NSView *)view depth:(int)depth PIP_API_AVAILABLE
 {
     NSMutableString *indent = [NSMutableString string];
     for (int i = 0; i < depth; i++) { [indent appendString:@"  "]; }
@@ -1489,7 +1499,7 @@ end:
     }
 }
 
-- (void)parkOffscreenPictureInPictureHostViewsInRoot:(NSView *)root
+- (void)parkOffscreenPictureInPictureHostViewsInRoot:(NSView *)root PIP_API_AVAILABLE
 {
     for (NSView *sub in root.subviews) {
         NSString *cls = NSStringFromClass([sub class]);
@@ -1526,7 +1536,7 @@ end:
 
 
 /// 是否需要把当前帧喂给画中画内容层：预热期或画中画运行期间。
-- (BOOL)shouldFeedPictureInPicture
+- (BOOL)shouldFeedPictureInPicture PIP_API_AVAILABLE
 {
     if (!self.pictureInPictureDisplayLayer || !self.pictureInPictureFeedEnabled) {
         return NO;
@@ -1541,7 +1551,7 @@ end:
     return NO;
 }
 
-- (void)updatePictureInPictureTimebaseWithTime:(NSTimeInterval)time rate:(float)rate
+- (void)updatePictureInPictureTimebaseWithTime:(NSTimeInterval)time rate:(float)rate PIP_API_AVAILABLE
 {
     CMTimebaseRef timebase = self.pictureInPictureTimebase;
     if (!timebase) {
@@ -1561,7 +1571,7 @@ end:
 /// 排队缓冲，画中画窗口延迟 ≈ 一帧。
 - (void)enqueuePictureInPictureSampleBuffer:(CVPixelBufferRef)pixelBuffer
                                displayWidth:(int)displayW
-                              displayHeight:(int)displayH
+                              displayHeight:(int)displayH PIP_API_AVAILABLE
 {
     AVSampleBufferDisplayLayer *layer = self.pictureInPictureDisplayLayer;
     if (!layer || !pixelBuffer) {
@@ -1633,8 +1643,10 @@ end:
 {
 #if !TARGET_OS_TV
     // PiP 退出动画期间恢复 inline 渲染，作为动画下方的完整底图。
-    if (self.pictureInPictureActive && !self.pictureInPictureStopping) {
-        return;
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        if (self.pictureInPictureActive && !self.pictureInPictureStopping) {
+            return;
+        }
     }
 #endif
 #if TARGET_OS_IOS || TARGET_OS_TV
@@ -2157,7 +2169,9 @@ end:
 {
     [super resizeWithOldSuperviewSize:oldSize];
     [self setNeedsRefreshCurrentPic];
-    [self updatePictureInPictureLayerFrame];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self updatePictureInPictureLayerFrame];
+    }
 }
 
 #else
@@ -2170,7 +2184,9 @@ end:
         [self setNeedsRefreshCurrentPic];
     }
 #if !TARGET_OS_TV
-    [self updatePictureInPictureLayerFrame];
+    if (@available(iOS 15.0, macOS 12.0, *)) {
+        [self updatePictureInPictureLayerFrame];
+    }
 #endif
 }
 

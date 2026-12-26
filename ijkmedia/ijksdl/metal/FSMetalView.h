@@ -36,14 +36,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// 画中画内容层：一个 AVSampleBufferDisplayLayer，接收与 Metal 渲染同一份解码后的
 /// CVPixelBuffer，作为 AVPictureInPictureController 的 sample buffer 内容源。
 /// 只有 -preparePictureInPicture 返回 YES 之后才非空。
-@property (nonatomic, readonly, nullable) AVSampleBufferDisplayLayer *pictureInPictureDisplayLayer;
+@property (nonatomic, readonly, nullable) AVSampleBufferDisplayLayer *pictureInPictureDisplayLayer PIP_API_AVAILABLE;
 
 /// 是否把每帧同时喂给画中画内容层，默认为 YES（在 preparePictureInPicture 成功之后生效）。
 /// 关闭后画中画窗口停住最后一帧。
-@property (nonatomic, assign) BOOL pictureInPictureFeedEnabled;
+@property (nonatomic, assign) BOOL pictureInPictureFeedEnabled PIP_API_AVAILABLE;
 
 /// 画中画是否正在运行；运行期间内容层可见并持续接收画面（由 FSPlayer 维护）。
-@property (nonatomic, assign) BOOL pictureInPictureActive;
+@property (nonatomic, assign) BOOL pictureInPictureActive PIP_API_AVAILABLE;
 #endif
 
 @end
