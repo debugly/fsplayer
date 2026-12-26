@@ -55,6 +55,7 @@ targets:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/ass/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/bluray/lib"
+        - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/udfread/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/dav1d/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/ffmpeg/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/macos/universal/freetype/lib"
@@ -86,6 +87,7 @@ targets:
       - sdk: liblzma.tbd
       - sdk: ../../FFToolChain/build/product/macos/universal/ass/lib/libass.a
       - sdk: ../../FFToolChain/build/product/macos/universal/bluray/lib/libbluray.a
+      - sdk: ../../FFToolChain/build/product/macos/universal/udfread/lib/libudfread.a
       - sdk: ../../FFToolChain/build/product/macos/universal/dav1d/lib/libdav1d.a
       - sdk: ../../FFToolChain/build/product/macos/universal/ffmpeg/lib/libavcodec.a
       - sdk: ../../FFToolChain/build/product/macos/universal/ffmpeg/lib/libavdevice.a
@@ -152,7 +154,7 @@ targets:
       METAL_LIBRARY_OUTPUT_DIR: "${CONFIGURATION_BUILD_DIR}/FSPlayer.framework"
       ALWAYS_SEARCH_USER_PATHS: YES
       ENABLE_BITCODE: NO
-      OTHER_LDFLAGS: $(inherited) -l"opus" -l"crypto" -l"ssl" -l"dav1d" -l"freetype" -l"fribidi" -l"harfbuzz" -l"harfbuzz-subset" -l"unibreak" -l"ass" -l"uavs3d" -l"avcodec" -l"avdevice" -l"avfilter" -l"avformat" -l"avutil" -l"swresample" -l"swscale" -l"smb2" -l"xml2" -l"bluray" -l"sharpyuv" -l"webp" -l"webpdecoder" -l"webpdemux"
+      OTHER_LDFLAGS: $(inherited) -l"opus" -l"crypto" -l"ssl" -l"dav1d" -l"freetype" -l"fribidi" -l"harfbuzz" -l"harfbuzz-subset" -l"unibreak" -l"ass" -l"uavs3d" -l"avcodec" -l"avdevice" -l"avfilter" -l"avformat" -l"avutil" -l"swresample" -l"swscale" -l"smb2" -l"xml2" -l"bluray" -l"udfread" -l"sharpyuv" -l"webp" -l"webpdecoder" -l"webpdemux"
       HEADER_SEARCH_PATHS:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/ijkmedia"
@@ -169,6 +171,7 @@ targets:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/ass/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/bluray/lib"
+        - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/udfread/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/dav1d/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/ffmpeg/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal/freetype/lib"
@@ -185,6 +188,7 @@ targets:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/ass/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/bluray/lib"
+        - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/udfread/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/dav1d/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/ffmpeg/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/ios/universal-simulator/freetype/lib"
@@ -256,7 +260,7 @@ targets:
       METAL_LIBRARY_OUTPUT_DIR: "${CONFIGURATION_BUILD_DIR}/FSPlayer.framework"
       ALWAYS_SEARCH_USER_PATHS: YES
       ENABLE_BITCODE: NO
-      OTHER_LDFLAGS: $(inherited) -l"opus" -l"crypto" -l"ssl" -l"dav1d" -l"freetype" -l"fribidi" -l"harfbuzz" -l"harfbuzz-subset" -l"unibreak" -l"ass" -l"uavs3d" -l"avcodec" -l"avdevice" -l"avfilter" -l"avformat" -l"avutil" -l"swresample" -l"swscale" -l"smb2" -l"xml2" -l"bluray" -l"sharpyuv" -l"webp" -l"webpdecoder" -l"webpdemux"
+      OTHER_LDFLAGS: $(inherited) -l"opus" -l"crypto" -l"ssl" -l"dav1d" -l"freetype" -l"fribidi" -l"harfbuzz" -l"harfbuzz-subset" -l"unibreak" -l"ass" -l"uavs3d" -l"avcodec" -l"avdevice" -l"avfilter" -l"avformat" -l"avutil" -l"swresample" -l"swscale" -l"smb2" -l"xml2" -l"bluray" -l"udfread" -l"sharpyuv" -l"webp" -l"webpdecoder" -l"webpdemux"
       HEADER_SEARCH_PATHS:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/ijkmedia"
@@ -273,6 +277,7 @@ targets:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/ass/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/bluray/lib"
+        - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/udfread/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/dav1d/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/ffmpeg/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal/freetype/lib"
@@ -289,6 +294,7 @@ targets:
         - "$(inherited)"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/ass/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/bluray/lib"
+        - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/udfread/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/dav1d/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/ffmpeg/lib"
         - "${MY_PROJECT_DIR}/FFToolChain/build/product/tvos/universal-simulator/freetype/lib"
