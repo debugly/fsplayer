@@ -50,6 +50,23 @@ LGPL 协议开源，持续更新，永久免费使用。
 - [macOS 端 app](https://github.com/debugly/Aura/releases?q=Aura+macOS&expanded=true)
 - [macOS 端通过 brew 安装](https://github.com/debugly/homebrew-aura)
 
+## 谁在使用 FSPlayer
+
+以下应用和库使用 FSPlayer 作为播放内核：
+
+- [myBox](https://github.com/mytv-android/myBox) — 兼容 TVBox 协议的影视聚合播放器，支持 Android 手机、平板与电视，FSPlayer 内核按 ABI 按需下载。
+- [Verge](https://github.com/fennyshi-creator/verge-tv) — 开源 Emby / Jellyfin Android TV 客户端。
+- [TVPods](https://tvpods.wwdc.work/manual/zh) — iPhone、iPad 与 Mac 上的直播电视、点播、电台与播客应用，以 FSPlayer 为高级播放内核。
+- [DsPlayer](https://github.com/hjdhnx/dsplayer-plugin) — Android 播放器，以插件形式提供 FSPlayer 播放内核。
+- [HSBTVBrowser](https://github.com/never88gone/HSBTVBrowser) — tvOS 网页浏览器。
+- [NasCabOS](https://github.com/nascab/NasCabOS) — NAS 媒体中心，其 tvOS 客户端使用 FSPlayer 播放视频。
+- [merlin-player](https://github.com/fengxue12579/merlin-player) — 通过 Swift Package Manager 集成 FSPlayer 的 Apple 平台播放器。
+- [AndroidTV](https://github.com/yufanpin/AndroidTV) — 将播放内核迁移到 FSPlayer 的 Android TV 播放器。
+- [lw_player](https://pub.dev/packages/lw_player) — 基于 FSPlayer 封装的 Flutter 视频播放插件，支持 Android、iOS 与 macOS。
+- [WYBasisKit](https://github.com/aiguanren/WYBasisKit-oc) — 集成 FSPlayer 的 iOS 工具库。
+
+你的应用也在用 FSPlayer？欢迎提 Pull Request 把它加到这里。
+
 ## 快速开始
 
 ### Apple（Objective-C）

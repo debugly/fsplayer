@@ -50,6 +50,23 @@ The quickest way to try FSPlayer is to install Aura, a video library app that su
 - [Download the macOS app](https://github.com/debugly/Aura/releases?q=Aura+macOS&expanded=true)
 - [Install on macOS with Homebrew](https://github.com/debugly/homebrew-aura)
 
+## Who Uses FSPlayer
+
+FSPlayer is used as the playback engine in the following apps and libraries:
+
+- [myBox](https://github.com/mytv-android/myBox) — TVBox-compatible media aggregation player for Android phones, tablets, and TVs; the FSPlayer core is downloaded on demand per ABI.
+- [Verge](https://github.com/fennyshi-creator/verge-tv) — open-source Emby / Jellyfin client for Android TV.
+- [TVPods](https://tvpods.wwdc.work/manual/zh) — live TV, VOD, radio, and podcast app for iPhone, iPad, and Mac, with FSPlayer as its advanced playback core.
+- [DsPlayer](https://github.com/hjdhnx/dsplayer-plugin) — Android player that ships FSPlayer as its FS playback core plugin.
+- [HSBTVBrowser](https://github.com/never88gone/HSBTVBrowser) — web browser for tvOS.
+- [NasCabOS](https://github.com/nascab/NasCabOS) — NAS media center; its tvOS client plays video with FSPlayer.
+- [merlin-player](https://github.com/fengxue12579/merlin-player) — Apple-platform player integrated via Swift Package Manager.
+- [AndroidTV](https://github.com/yufanpin/AndroidTV) — Android TV player that migrated its playback core to FSPlayer.
+- [lw_player](https://pub.dev/packages/lw_player) — Flutter video player plugin built on FSPlayer for Android, iOS, and macOS.
+- [WYBasisKit](https://github.com/aiguanren/WYBasisKit-oc) — iOS utility toolkit that bundles FSPlayer.
+
+Using FSPlayer in your app? Feel free to open a pull request to add it here.
+
 ## Quick Start
 
 ### Apple (Objective-C)
