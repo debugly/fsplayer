@@ -10,10 +10,10 @@
 
 [![FSPlayer Version](https://img.shields.io/github/v/release/debugly/fsplayer?filter=%21Aura-%2A&sort=semver&color=green)](https://github.com/debugly/fsplayer/releases)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.debugly/fsplayer)](https://central.sonatype.com/artifact/io.github.debugly/fsplayer)
-![Static Badge](https://img.shields.io/badge/iOS-12.0-blue)
-![Static Badge](https://img.shields.io/badge/macOS-10.14-blue)
-![Static Badge](https://img.shields.io/badge/tvOS-12.0-blue)
-![Static Badge](https://img.shields.io/badge/Android-5.0-blue)
+![iOS 12.0](https://img.shields.io/badge/iOS-12.0-blue)
+![macOS 10.15](https://img.shields.io/badge/macOS-10.15-blue)
+![tvOS 12.0](https://img.shields.io/badge/tvOS-12.0-blue)
+![Android 5.0](https://img.shields.io/badge/Android-5.0-blue)
 ![GitHub License](https://img.shields.io/github/license/debugly/fsplayer)
 
 </div>
@@ -30,7 +30,7 @@ LGPL 协议开源，持续更新，永久免费使用。
 | ------- | ------------------------------------------------------------------------------- |
 |  FFmpeg | 基于 FFmpeg 8.1.2，开启硬件加速，后续会持续升级。|
 | iOS     | 最低支持 iOS 12 系统，使用 Xcode 27 配置时为 iOS 15 系统     |
-| macOS   | 最低支持 macOS 10.14，使用 Xcode 27 配置时为 macOS 12 系统 |
+| macOS   | 最低支持 macOS 10.15，使用 Xcode 27 配置时为 macOS 12 系统 |
 | tvOS    | 最低支持 tvOS 12，系统，使用 Xcode 27 配置时为 tvOS 15 系统 |
 | Android | 最低支持 Android 5.0（API 21），支持 16 KB 内存页面大小     |
 | 渲染后端 | Apple 平台使用 Metal，Android 优先使用 Vulkan，不可用时回退到 OpenGL ES 3|

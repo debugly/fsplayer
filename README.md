@@ -11,7 +11,7 @@
 [![FSPlayer Version](https://img.shields.io/github/v/release/debugly/fsplayer?filter=%21Aura-%2A&sort=semver&color=green)](https://github.com/debugly/fsplayer/releases)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.debugly/fsplayer)](https://central.sonatype.com/artifact/io.github.debugly/fsplayer)
 ![iOS 12.0](https://img.shields.io/badge/iOS-12.0-blue)
-![macOS 10.14](https://img.shields.io/badge/macOS-10.14-blue)
+![macOS 10.15](https://img.shields.io/badge/macOS-10.15-blue)
 ![tvOS 12.0](https://img.shields.io/badge/tvOS-12.0-blue)
 ![Android 5.0](https://img.shields.io/badge/Android-5.0-blue)
 ![GitHub License](https://img.shields.io/github/license/debugly/fsplayer)
@@ -30,7 +30,7 @@ FSPlayer is open source under the LGPL, actively maintained, and free to use.
 | --- | --- |
 | FFmpeg | Based on FFmpeg 8.1.2 with hardware acceleration enabled and ongoing upgrades. |
 | iOS | iOS 12 or later. The Xcode 27 configuration requires iOS 15 or later. |
-| macOS | macOS 10.14 or later. The Xcode 27 configuration requires macOS 12 or later. |
+| macOS | macOS 10.15 or later. The Xcode 27 configuration requires macOS 12 or later. |
 | tvOS | tvOS 12 or later. The Xcode 27 configuration requires tvOS 15 or later. |
 | Android | Android 5.0 (API 21) or later，supports 16 KB memory page sizes. |
 | Rendering backends | Metal on Apple platforms. Android uses Vulkan when available and falls back to OpenGL ES 3. |

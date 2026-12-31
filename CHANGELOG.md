@@ -1,8 +1,11 @@
 ## tag 1.2.0
 
 - feat(player): reuse buffered packets on seek (#116)
-- refactor(player): split ff_ffplay.c into modular compilation units (clock, filter, hwdec, audio, video, decoder, demux, api)
 - fix(hls): align seek ts_diff rounding with first_timestamp (#117)
+- refactor(player): split ff_ffplay.c into modular compilation units (clock, filter, hwdec, audio, video, decoder, demux, api)
+- bump macOS deployment target to 10.15
+- feat(apple): support system HTTP proxy via CFNetwork
+- upgrade dav1d to 1.6.0
 
 ## tag 1.1.5
 
