@@ -61,10 +61,13 @@
 - Switch between software and hardware decoding without restarting the player
 - Enable video filters, including deinterlacing with software decoding
 - Release the player synchronously (asynchronous by default)
-
-## Recent additions
-
 - Transparent video and backgrounds, allowing underlying views to show through where no video is drawn
 - Automatically enable hardware decoding for AV1
 - Android support 5.0
 - Android add OpenGL ES3 renderer
+
+## Recent additions
+
+- correct seek and A/V sync for misaligned stream timestamps (#111)
+- reuse buffered packets on seek (#116)
+- support system HTTP proxy via CFNetwork only apple platfrom
