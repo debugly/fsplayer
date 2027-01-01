@@ -29,9 +29,11 @@
 #include <stdlib.h>
 #include <sys/system_properties.h>
 #include <android/native_window_jni.h>
+#include <libavcodec/mediacodec.h>
 
 #include "ijksdl/ijksdl_vout_internal.h"
 #include "ijksdl/ijksdl_gpu.h"
+#include "ijksdl/android/ijksdl_android_jni.h"
 #include "ijksdl/ffmpeg/ijksdl_vout_overlay_ffmpeg.h"
 #include "ijkplayer/ff_ffplay_def.h"
 #include "vulkan/fs_vulkan_renderer.h"
@@ -47,6 +49,11 @@ struct SDL_Vout_Opaque {
     FSGLESRenderer *gles;
     SDL_GPU *gpu;                 /* 字幕纹理/FBO，与对应后端共享 GPU 上下文 */
     ANativeWindow *native_window;
+    jobject android_surface;
+    int direct_mediacodec;
+    int direct_mediacodec_closing;
+    AVFrame *direct_mc_last;
+    unsigned long direct_mc_frames;
     int initialized;
     int requested_renderer;
     int gpu_exported;
@@ -100,6 +107,13 @@ static void vout_free_l(SDL_Vout *vout)
             SDL_GPUFreeP(&opaque->gpu);
         free(opaque->background_pixels);
         opaque->background_pixels = NULL;
+        av_frame_free(&opaque->direct_mc_last);
+        if (opaque->android_surface) {
+            JNIEnv *env = NULL;
+            if (SDL_JNI_SetupThreadEnv(&env) == JNI_OK && env)
+                (*env)->DeleteGlobalRef(env, opaque->android_surface);
+            opaque->android_surface = NULL;
+        }
         if (opaque->native_window) {
             ANativeWindow_release(opaque->native_window);
             opaque->native_window = NULL;
@@ -325,6 +339,32 @@ static int vout_display_overlay_l(SDL_Vout *vout, const Frame *frame, SDL_Textur
         return 0;
     }
 
+    if (opaque->direct_mediacodec && av_frame && av_frame->format == AV_PIX_FMT_MEDIACODEC) {
+        if (!av_frame->data[3])
+            return -1;
+        if (opaque->direct_mc_last && opaque->direct_mc_last->data[3] == av_frame->data[3])
+            return 0;
+        if (!opaque->direct_mediacodec_closing) {
+            if (!opaque->direct_mc_last)
+                opaque->direct_mc_last = av_frame_alloc();
+            if (opaque->direct_mc_last) {
+                av_frame_unref(opaque->direct_mc_last);
+                av_frame_ref(opaque->direct_mc_last, av_frame);
+            }
+        }
+        AVMediaCodecBuffer *buffer = (AVMediaCodecBuffer *)av_frame->data[3];
+        if (av_mediacodec_release_buffer(buffer, 1) < 0) {
+            ALOGE("MediaCodec direct surface render release failed\n");
+            return -1;
+        }
+        opaque->direct_mc_frames++;
+        if (opaque->direct_mc_frames == 1 || opaque->direct_mc_frames % 300 == 0) {
+            ALOGI("MediaCodec direct surface rendered: frames=%lu (%dx%d)\n",
+                  opaque->direct_mc_frames, av_frame->width, av_frame->height);
+        }
+        return 0;
+    }
+
     if (disp_w <= 0) disp_w = frame->disp_w > 0 ? frame->disp_w : av_frame->width;
     if (disp_h <= 0) disp_h = frame->disp_h > 0 ? frame->disp_h : av_frame->height;
     int rotate = frame->auto_z_rotate_degrees;
@@ -536,21 +576,94 @@ void SDL_VoutAndroid_SetAndroidSurface(JNIEnv *env, SDL_Vout *vout, jobject andr
     SDL_LockMutex(vout->mutex);
     SDL_Vout_Opaque *opaque = vout->opaque;
 
+    if (opaque->android_surface) {
+        if (env)
+            (*env)->DeleteGlobalRef(env, opaque->android_surface);
+        opaque->android_surface = NULL;
+    }
     if (opaque->native_window) {
         ANativeWindow_release(opaque->native_window);
         opaque->native_window = NULL;
     }
 
     if (android_surface) {
+        if (env)
+            opaque->android_surface = (*env)->NewGlobalRef(env, android_surface);
         opaque->native_window = ANativeWindow_fromSurface(env, android_surface);
     }
 
     if (opaque->gles)
-        fs_gles_renderer_set_surface(opaque->gles, opaque->native_window);
+        fs_gles_renderer_set_surface(opaque->gles, opaque->direct_mediacodec ? NULL : opaque->native_window);
     else if (opaque->renderer)
         fs_vulkan_renderer_set_surface(opaque->renderer, opaque->native_window);
 
     SDL_UnlockMutex(vout->mutex);
+}
+
+int SDL_VoutAndroid_HasAndroidSurface(SDL_Vout *vout)
+{
+    if (!vout || !vout->opaque)
+        return 0;
+    SDL_LockMutex(vout->mutex);
+    int has = vout->opaque->android_surface != NULL;
+    SDL_UnlockMutex(vout->mutex);
+    return has;
+}
+
+jobject SDL_VoutAndroid_GetAndroidSurface(JNIEnv *env, SDL_Vout *vout)
+{
+    if (!env || !vout || !vout->opaque)
+        return NULL;
+    SDL_LockMutex(vout->mutex);
+    jobject local = NULL;
+    if (vout->opaque->android_surface)
+        local = (*env)->NewLocalRef(env, vout->opaque->android_surface);
+    SDL_UnlockMutex(vout->mutex);
+    return local;
+}
+
+int SDL_VoutAndroid_SetDirectMediaCodec(SDL_Vout *vout, int enabled)
+{
+    if (!vout || !vout->opaque)
+        return -1;
+    SDL_LockMutex(vout->mutex);
+    SDL_Vout_Opaque *o = vout->opaque;
+    if (enabled) {
+        o->direct_mediacodec = 1;
+        o->direct_mediacodec_closing = 0;
+        if (o->gles)
+            fs_gles_renderer_set_surface(o->gles, NULL);
+    } else {
+        av_frame_free(&o->direct_mc_last);
+        o->direct_mc_frames = 0;
+        o->direct_mediacodec = 0;
+        o->direct_mediacodec_closing = 0;
+        if (o->gles && o->native_window)
+            fs_gles_renderer_set_surface(o->gles, o->native_window);
+    }
+    SDL_UnlockMutex(vout->mutex);
+    return 0;
+}
+
+void SDL_VoutAndroid_ClearDirectMediaCodecFrame(SDL_Vout *vout)
+{
+    if (!vout || !vout->opaque)
+        return;
+    SDL_LockMutex(vout->mutex);
+    SDL_Vout_Opaque *o = vout->opaque;
+    o->direct_mediacodec_closing = 1;
+    av_frame_free(&o->direct_mc_last);
+    SDL_UnlockMutex(vout->mutex);
+}
+
+int SDL_VoutAndroid_IsDirectMediaCodec(SDL_Vout *vout)
+{
+    if (!vout || !vout->opaque)
+        return 0;
+    SDL_LockMutex(vout->mutex);
+    int direct = vout->opaque->direct_mediacodec;
+    SDL_UnlockMutex(vout->mutex);
+    return direct;
 }
 
 int SDL_VoutAndroid_IsOpenGLES3(SDL_Vout *vout)

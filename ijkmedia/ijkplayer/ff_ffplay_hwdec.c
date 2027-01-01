@@ -58,11 +58,41 @@ int ffp_hw_decoder_init(AVCodecContext *ctx, const AVCodecHWConfig *config)
 #endif
 
 #if defined(__ANDROID__)
+#include <stdio.h>
+#include <stdlib.h>
 #include <libavcodec/mediacodec.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_mediacodec.h>
 #include "ijksdl/android/ijksdl_android_jni.h"
 #include "ijksdl/android/ijksdl_vout_android_vulkan.h"
+
+/*
+ * Detect Amlogic ionvideo hardware downscaling (e.g. MiTV4 defaults
+ * /sys/class/ionvideo/scaling_rate to 50, silently shrinking 1080p to 540p
+ * whenever MediaCodec renders into a SurfaceTexture/4k-osd pipeline).
+ */
+static int android_ionvideo_downscales(void)
+{
+    FILE *fp = fopen("/sys/class/ionvideo/scaling_rate", "r");
+    if (!fp)
+        return 0;
+    char buf[128];
+    int downscales = 0;
+    if (fgets(buf, sizeof(buf), fp)) {
+        const char *p = buf;
+        while (*p && (*p < '0' || *p > '9'))
+            p++;
+        if (*p) {
+            int rate = atoi(p);
+            if (rate > 0 && rate < 100) {
+                ALOGI("android: detected ionvideo scaling_rate=%d%%\n", rate);
+                downscales = 1;
+            }
+        }
+    }
+    fclose(fp);
+    return downscales;
+}
 
 /*
  * FFmpeg 把 MediaCodec 实现成独立解码器（h264_mediacodec / hevc_mediacodec ...），
@@ -136,9 +166,18 @@ int ffp_android_mediacodec_init(FFPlayer *ffp, AVCodecContext *avctx, const AVCo
         return -1;
     }
 
+    int want_direct = 0;
+    if (ffp->mediacodec_direct_surface > 0) {
+        want_direct = 1;
+    } else if (ffp->mediacodec_direct_surface < 0) {
+        want_direct = SDL_VoutAndroid_IsOpenGLES3(ffp->vout) && android_ionvideo_downscales();
+    }
+    int use_direct = want_direct && SDL_VoutAndroid_HasAndroidSurface(ffp->vout);
+
     /* The external-texture path is SDR RGBA. Preserve HDR precision by using
-     * software decode/tone mapping instead of silently sampling it as SDR. */
-    if (SDL_VoutAndroid_IsOpenGLES3(ffp->vout) &&
+     * software decode/tone mapping instead of silently sampling it as SDR.
+     * Direct SurfaceView bypasses the external OES shader. */
+    if (!use_direct && SDL_VoutAndroid_IsOpenGLES3(ffp->vout) &&
         (avctx->colorspace == AVCOL_SPC_BT2020_NCL ||
          avctx->colorspace == AVCOL_SPC_BT2020_CL ||
          avctx->color_trc == AVCOL_TRC_SMPTE2084 ||
@@ -171,13 +210,30 @@ int ffp_android_mediacodec_init(FFPlayer *ffp, AVCodecContext *avctx, const AVCo
     if (JNI_OK != SDL_JNI_SetupThreadEnv(&env))
         return -1;
 
-    jobject surface = SDL_VoutAndroid_GetMediaCodecSurface(env, ffp->vout);
+    jobject surface = NULL;
+    if (use_direct) {
+        SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 1);
+        surface = SDL_VoutAndroid_GetAndroidSurface(env, ffp->vout);
+        if (surface) {
+            ALOGI("android: using direct SurfaceView for MediaCodec (avoiding ionvideo downscale)\n");
+        } else {
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
+            use_direct = 0;
+        }
+    }
     if (!surface)
+        surface = SDL_VoutAndroid_GetMediaCodecSurface(env, ffp->vout);
+    if (!surface) {
+        if (use_direct)
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
         return -1;
+    }
 
     AVBufferRef *device_ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_MEDIACODEC);
     if (!device_ref) {
         (*env)->DeleteLocalRef(env, surface);
+        if (use_direct)
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
         return -1;
     }
 
@@ -187,6 +243,8 @@ int ffp_android_mediacodec_init(FFPlayer *ffp, AVCodecContext *avctx, const AVCo
     (*env)->DeleteLocalRef(env, surface);
     if (!hwctx->surface) {
         av_buffer_unref(&device_ref);
+        if (use_direct)
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
         return -1;
     }
 
@@ -195,6 +253,8 @@ int ffp_android_mediacodec_init(FFPlayer *ffp, AVCodecContext *avctx, const AVCo
 
     if (av_hwdevice_ctx_init(device_ref) < 0) {
         av_buffer_unref(&device_ref);
+        if (use_direct)
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
         return -1;
     }
 

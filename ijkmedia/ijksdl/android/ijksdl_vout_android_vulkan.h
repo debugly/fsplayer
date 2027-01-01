@@ -56,6 +56,11 @@ SDL_Vout *SDL_VoutAndroid_CreateForVulkan(void);
 
 /* 由上层 (ijkmp_android_set_surface) 调用，把 Java Surface 传给渲染器。 */
 void SDL_VoutAndroid_SetAndroidSurface(JNIEnv *env, SDL_Vout *vout, jobject android_surface);
+int  SDL_VoutAndroid_HasAndroidSurface(SDL_Vout *vout);
+jobject SDL_VoutAndroid_GetAndroidSurface(JNIEnv *env, SDL_Vout *vout);
+int  SDL_VoutAndroid_SetDirectMediaCodec(SDL_Vout *vout, int enabled);
+void SDL_VoutAndroid_ClearDirectMediaCodecFrame(SDL_Vout *vout);
+int  SDL_VoutAndroid_IsDirectMediaCodec(SDL_Vout *vout);
 
 /*
  * 硬解零拷贝通路是否可用（Vulkan 1.1 + AImageReader + 外部显存扩展）。

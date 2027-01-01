@@ -196,6 +196,8 @@ static const AVOption ffp_context_options[] = {
         OPTION_OFFSET(mediacodec_avc),          OPTION_INT(0, 0, 1) },
     { "mediacodec-auto-rotate",                 "MediaCodec: auto rotate frame depending on meta",
         OPTION_OFFSET(mediacodec_auto_rotate),  OPTION_INT(0, 0, 1) },
+    { "mediacodec-direct-surface",              "MediaCodec: render directly to SurfaceView (-1 auto, 0 off, 1 force)",
+        OPTION_OFFSET(mediacodec_direct_surface), OPTION_INT(-1, -1, 1) },
     { "mediacodec-all-videos",                  "MediaCodec: enable all videos",
         OPTION_OFFSET(mediacodec_all_videos),   OPTION_INT(0, 0, 1) },
     { "mediacodec-avc",                         "MediaCodec: enable H264",

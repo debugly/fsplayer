@@ -76,7 +76,13 @@ void ffp_stream_component_close(FFPlayer *ffp, int stream_index)
         break;
     case AVMEDIA_TYPE_VIDEO:
         decoder_abort(&is->viddec, &is->pictq);
+#if defined(__ANDROID__)
+        SDL_VoutAndroid_ClearDirectMediaCodecFrame(ffp->vout);
+#endif
         decoder_destroy(&is->viddec);
+#if defined(__ANDROID__)
+        SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
+#endif
         ffpipenode_free_p(&ffp->node_vdec);
 #if FFP_APPLE_MOBILE_HWDEC_RECOVERY
         __atomic_store_n(&is->video_restart_from_keyframe_req, 0, memory_order_release);
@@ -402,6 +408,7 @@ retry_android_software:
              * changed extradata/get_format/hw_device_ctx. Never reuse that context. */
             avcodec_free_context(&avctx);
             av_dict_free(&opts);
+            SDL_VoutAndroid_SetDirectMediaCodec(ffp->vout, 0);
             android_mc_disabled = 1;
             android_mc_attempted = 0;
             goto reopen_android_decoder;
