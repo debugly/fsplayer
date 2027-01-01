@@ -1053,7 +1053,57 @@ static int read_thread(void *arg)
                     break;
                 }
             }
+            int cleared_noheader = 0;
+            if (ffp->infinite_buffer && ic->iformat && ic->iformat->name &&
+                strcmp(ic->iformat->name, "mpegts") == 0 &&
+                (ic->ctx_flags & AVFMTCTX_NOHEADER) && ic->nb_streams > 0) {
+                int has_video = 0;
+                int has_audio = 0;
+                for (i = 0; i < (int)ic->nb_streams; i++) {
+                    AVStream *st = ic->streams[i];
+                    if (st && st->codecpar) {
+                        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+                            has_video = 1;
+                        else if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+                            has_audio = 1;
+                    }
+                }
+                if (has_video && (ffp->audio_disable || has_audio)) {
+                    ic->ctx_flags &= ~AVFMTCTX_NOHEADER;
+                    cleared_noheader = 1;
+                    if (ic->fps_probe_size < 0)
+                        ic->fps_probe_size = 0;
+                    ALOGI("live mpegts fast probe: cleared AVFMTCTX_NOHEADER (streams=%u, fps_probe_size=%d)\n",
+                          ic->nb_streams, ic->fps_probe_size);
+                }
+            }
             err = avformat_find_stream_info(ic, opts);
+            if (err >= 0 && !ffp->video_disable && !is->abort_request) {
+                int missing_video_size = 0;
+                for (i = 0; i < (int)ic->nb_streams; i++) {
+                    AVStream *st = ic->streams[i];
+                    if (st && st->codecpar &&
+                        st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+                        !(st->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+                        (st->codecpar->width <= 0 || st->codecpar->height <= 0)) {
+                        missing_video_size = 1;
+                        break;
+                    }
+                }
+                if (missing_video_size &&
+                    ic->max_analyze_duration > 0 &&
+                    ic->max_analyze_duration < 5000000) {
+                    ALOGW("video stream dimensions missing after probe (analyzeduration=%lld); extending to 5000000\n",
+                          (long long)ic->max_analyze_duration);
+                    ic->max_analyze_duration = 5000000;
+                    if (ic->probesize > 0 && ic->probesize < 10000000)
+                        ic->probesize = 10000000;
+                    err = avformat_find_stream_info(ic, opts);
+                }
+            }
+            if (cleared_noheader) {
+                ic->ctx_flags |= AVFMTCTX_NOHEADER;
+            }
         } while(0);
         ffp_notify_msg1(ffp, FFP_MSG_FIND_STREAM_INFO);
 
