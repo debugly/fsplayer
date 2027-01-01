@@ -1072,8 +1072,9 @@ static int queue_picture(FFPlayer *ffp, AVFrame *src_frame, double pts, double d
             if (!is->viddec.first_frame_decoded) {
                 ALOGD("Video: first frame decoded\n");
                 ffp_notify_msg1(ffp, FFP_MSG_VIDEO_DECODED_START);
+                is->viddec.first_frame_pts = pts;
                 is->viddec.first_frame_decoded_time = SDL_GetTickHR();
-                is->viddec.first_frame_decoded = 1;
+                __atomic_store_n(&is->viddec.first_frame_decoded, 1, memory_order_release);
             } else if (is->viddec.after_seek_frame) {
                 int du = (int)(SDL_GetTickHR() - is->viddec.start_seek_time);
                 is->viddec.after_seek_frame = 0;

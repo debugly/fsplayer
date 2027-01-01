@@ -70,7 +70,7 @@ Uint64 SDL_GetTickHR(void)
 #else
     clock_gettime(CLOCK_MONOTONIC_HR, &now);
 #endif
-    clock = now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    clock = (Uint64)now.tv_sec * 1000ULL + (Uint64)now.tv_nsec / 1000000ULL;
 #elif defined(__APPLE__)
     if (!g_is_mach_base_info_inited) {
         g_mach_base_info_ret = mach_timebase_info(&g_mach_base_info);

@@ -1224,14 +1224,14 @@ static int read_thread(void *arg)
 
     is->show_mode = ffp->show_mode;
 
-    /* open the streams */
-    if (st_index[AVMEDIA_TYPE_AUDIO] >= 0) {
-        ffp_stream_component_open(ffp, st_index[AVMEDIA_TYPE_AUDIO]);
-    }
-
+    /* open video before audio so video_st/viddec are initialized before audio callback checks sync_av_start */
     ret = -1;
     if (st_index[AVMEDIA_TYPE_VIDEO] >= 0) {
         ret = ffp_stream_component_open(ffp, st_index[AVMEDIA_TYPE_VIDEO]);
+    }
+
+    if (st_index[AVMEDIA_TYPE_AUDIO] >= 0) {
+        ffp_stream_component_open(ffp, st_index[AVMEDIA_TYPE_AUDIO]);
     }
     if (is->show_mode == SHOW_MODE_NONE)
         is->show_mode = ret >= 0 ? SHOW_MODE_VIDEO : SHOW_MODE_RDFT;

@@ -25,6 +25,7 @@
 
 #include "ff_ffplay_internal.h"
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 #include "libavutil/mem.h"
@@ -111,6 +112,7 @@ int decoder_init(Decoder *d, AVCodecContext *avctx, PacketQueue *queue, SDL_cond
     d->pkt_serial = 1;
     d->first_frame_decoded_time = SDL_GetTickHR();
     d->first_frame_decoded = 0;
+    d->first_frame_pts = NAN;
     d->after_seek_frame = 0;
     SDL_ProfilerReset(&d->decode_profiler, -1);
     return 0;

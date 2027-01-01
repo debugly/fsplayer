@@ -401,18 +401,20 @@ static int audio_decode_frame(FFPlayer *ffp)
 
     if (ffp->sync_av_start &&                       /* sync enabled */
         is->video_st &&                             /* has video stream */
-        !is->viddec.first_frame_decoded &&          /* not hot */
+        !__atomic_load_n(&is->viddec.first_frame_decoded, memory_order_acquire) && /* not hot */
         is->viddec.finished != is->videoq.serial) { /* not finished */
         /* waiting for first video frame */
         Uint64 now = SDL_GetTickHR();
         if (now < is->viddec.first_frame_decoded_time ||
             now > is->viddec.first_frame_decoded_time + 2000) {
-            is->viddec.first_frame_decoded = 1;
+            __atomic_store_n(&is->viddec.first_frame_decoded, 1, memory_order_release);
         } else {
             /* video pipeline is not ready yet */
             return -1;
         }
     }
+    int live_audio_skip_count = 0;
+    Uint64 live_skip_start_ms = 0;
 reload:
     do {
 #if defined(_WIN32) || defined(__APPLE__)
@@ -427,6 +429,29 @@ reload:
         frame_queue_next(&is->sampq);
         //skip old audio frames.
     } while (af->frame_serial != is->audioq.serial);
+
+    if (ffp->infinite_buffer && ffp->sync_av_start &&
+        !is->auddec.first_frame_decoded && is->video_st &&
+        __atomic_load_n(&is->viddec.first_frame_decoded, memory_order_acquire) &&
+        !isnan(is->viddec.first_frame_pts) && !isnan(af->pts) &&
+        is->auddec.finished != is->audioq.serial) {
+        double frame_dur = (af->frame->sample_rate > 0)
+            ? (double)af->frame->nb_samples / af->frame->sample_rate
+            : 0.0;
+        double behind = is->viddec.first_frame_pts - (af->pts + frame_dur);
+        if (behind > 0.0 && behind < AV_NOSYNC_THRESHOLD && live_audio_skip_count < 250) {
+            if (!live_skip_start_ms)
+                live_skip_start_ms = SDL_GetTickHR();
+            if (SDL_GetTickHR() - live_skip_start_ms <= 200) {
+                live_audio_skip_count++;
+                goto reload;
+            }
+        }
+    }
+    if (live_audio_skip_count > 0) {
+        ALOGI("live av start align: dropped %d pre-video audio frames (audio_pts=%.3f, video_pts=%.3f)\n",
+              live_audio_skip_count, af->pts, is->viddec.first_frame_pts);
+    }
     
     if (frame_queue_nb_remaining(&is->sampq) > 1) {
         Frame *next_af = frame_queue_peek_next(&is->sampq);
