@@ -347,9 +347,10 @@ float3 hdr_linear_bt2020(float3 rgb_2020, FSColorTransferFunc transferFun)
 
 float3 hdr2sdr(float3 rgb_2020, FSColorTransferFunc transferFun)
 {
-    // 1、HDR 非线性电信号转为 HDR 线性光信号（EOTF）
+    // 1、非线性电信号转为线性光信号（EOTF）
     float3 myFragColor;
     float peak_luminance = 50.0;
+    bool isHdrTransfer = true;
     if (transferFun == FSColorTransferFuncPQ) {
         float to_linear_scale = 10000.0 / peak_luminance;
         myFragColor = to_linear_scale * st_2084_eotf_vec(rgb_2020);
@@ -358,16 +359,21 @@ float3 hdr2sdr(float3 rgb_2020, FSColorTransferFunc transferFun)
         myFragColor = to_linear_scale * arib_b67_eotf_vec(rgb_2020);
     } else {
         myFragColor = rec_1886_eotf_vec(rgb_2020);
+        isHdrTransfer = false;
     }
 
-    // 2、HDR 线性光信号做颜色空间转换（Color Space Converting）
+    // 2、线性光信号做颜色空间转换（Color Space Converting）
     // RGB → XYZ：将源 RGB 颜色转换到 CIE XYZ 中间颜色空间
     // XYZ → RGB：将 XYZ 颜色转换到目标 RGB 颜色空间
     // 这两个步骤可以合并为一个矩阵运算：RGB_target = M * RGB_source，其中 M 是组合变换矩阵。
     myFragColor = myFragColor * RGB2020_TO_RGB709;
 
-    // 3、HDR 线性光信号色调映射为 SDR 线性光信号（Tone Mapping）
-    myFragColor = tonemap(myFragColor);
+    // 3、仅 PQ / HLG 做 HDR 20x 峰值色调映射；非 PQ/HLG 信号已在 [0,1] 范围内，直接钳位避免被 hable(20) 压暗
+    if (isHdrTransfer) {
+        myFragColor = tonemap(myFragColor);
+    } else {
+        myFragColor = clamp(myFragColor, 0.0f, 1.0f);
+    }
 
     // 4、SDR 线性光信号转 SDR 非线性电信号（OETF）
     myFragColor = rec_1886_inverse_eotf_vec(myFragColor);

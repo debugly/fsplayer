@@ -121,17 +121,21 @@ vec3 hdr_direct(vec3 rgb_2020, int tf)
     return RGB2020_TO_RGB709 * linear;
 }
 
-// SDR 屏：EOTF -> 色域转到 BT.709 -> 色调映射（peak_luminance = 50，和 iOS 一致）
+// SDR 屏：EOTF -> 色域转到 BT.709 -> 色调映射（peak_luminance = 50，和 iOS 一致）-> OETF
 vec3 hdr2sdr(vec3 rgb_2020, int tf)
 {
     vec3 linear;
     const float peak_luminance = 50.0;
+    bool is_hdr_tf = true;
     if (tf == FS_TRANSFER_PQ) {
         linear = (10000.0 / peak_luminance) * st_2084_eotf_vec(rgb_2020);
     } else if (tf == FS_TRANSFER_HLG) {
         linear = (1000.0 / peak_luminance) * arib_b67_eotf_vec(rgb_2020);
     } else {
         linear = rec_1886_eotf_vec(rgb_2020);
+        is_hdr_tf = false;
     }
-    return rec_1886_inverse_eotf_vec(tonemap(RGB2020_TO_RGB709 * linear));
+    vec3 rgb709 = RGB2020_TO_RGB709 * linear;
+    rgb709 = is_hdr_tf ? tonemap(rgb709) : clamp(rgb709, 0.0, 1.0);
+    return rec_1886_inverse_eotf_vec(rgb709);
 }
