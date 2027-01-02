@@ -1073,32 +1073,31 @@ static int read_thread(void *arg)
                     cleared_noheader = 1;
                     if (ic->fps_probe_size < 0)
                         ic->fps_probe_size = 0;
-                    ALOGI("live mpegts fast probe: cleared AVFMTCTX_NOHEADER (streams=%u, fps_probe_size=%d)\n",
-                          ic->nb_streams, ic->fps_probe_size);
+                    // With AVFMTCTX_NOHEADER cleared, avformat_find_stream_info returns as soon as
+                    // stream parameters are ready, so raise tight caps before the single call
+                    // instead of calling avformat_find_stream_info a second time (which crashes
+                    // after FFmpeg frees FFStream.info at the end of the first call).
+                    if (ic->max_analyze_duration > 0 && ic->max_analyze_duration < 5000000)
+                        ic->max_analyze_duration = 5000000;
+                    if (ic->probesize > 0 && ic->probesize < 10000000)
+                        ic->probesize = 10000000;
+                    ALOGI("live mpegts fast probe: cleared AVFMTCTX_NOHEADER (streams=%u, fps_probe_size=%d, analyzeduration=%lld, probesize=%lld)\n",
+                          ic->nb_streams, ic->fps_probe_size,
+                          (long long)ic->max_analyze_duration, (long long)ic->probesize);
                 }
             }
             err = avformat_find_stream_info(ic, opts);
             if (err >= 0 && !ffp->video_disable && !is->abort_request) {
-                int missing_video_size = 0;
                 for (i = 0; i < (int)ic->nb_streams; i++) {
                     AVStream *st = ic->streams[i];
                     if (st && st->codecpar &&
                         st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
                         !(st->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
                         (st->codecpar->width <= 0 || st->codecpar->height <= 0)) {
-                        missing_video_size = 1;
+                        ALOGW("video stream dimensions missing after probe (stream=%d, analyzeduration=%lld, probesize=%lld)\n",
+                              i, (long long)ic->max_analyze_duration, (long long)ic->probesize);
                         break;
                     }
-                }
-                if (missing_video_size &&
-                    ic->max_analyze_duration > 0 &&
-                    ic->max_analyze_duration < 5000000) {
-                    ALOGW("video stream dimensions missing after probe (analyzeduration=%lld); extending to 5000000\n",
-                          (long long)ic->max_analyze_duration);
-                    ic->max_analyze_duration = 5000000;
-                    if (ic->probesize > 0 && ic->probesize < 10000000)
-                        ic->probesize = 10000000;
-                    err = avformat_find_stream_info(ic, opts);
                 }
             }
             if (cleared_noheader) {
