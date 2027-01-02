@@ -70,6 +70,18 @@ vec3 rec_1886_eotf_vec(vec3 v)
     return vec3(rec_1886_eotf(v.r), rec_1886_eotf(v.g), rec_1886_eotf(v.b));
 }
 
+float rec_1886_inverse_eotf(float x)
+{
+    return x <= 0.0 ? 0.0 : pow(x, 1.0 / 2.2);
+}
+
+vec3 rec_1886_inverse_eotf_vec(vec3 v)
+{
+    return vec3(rec_1886_inverse_eotf(v.r),
+                rec_1886_inverse_eotf(v.g),
+                rec_1886_inverse_eotf(v.b));
+}
+
 // ---- 色调映射 ----
 float tonemap_ACES(float x)
 {
@@ -121,5 +133,5 @@ vec3 hdr2sdr(vec3 rgb_2020, int tf)
     } else {
         linear = rec_1886_eotf_vec(rgb_2020);
     }
-    return tonemap(RGB2020_TO_RGB709 * linear);
+    return rec_1886_inverse_eotf_vec(tonemap(RGB2020_TO_RGB709 * linear));
 }

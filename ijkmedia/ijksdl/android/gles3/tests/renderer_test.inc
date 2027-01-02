@@ -174,8 +174,10 @@ static void reference_rgb(AVFrame *f, int yv, int uv, int vv, int adjust, int ou
         rgb[1] = -.124555 * lin[0] + 1.132951 * lin[1] - .008313 * lin[2];
         rgb[2] = -.018174 * lin[0] - .100571 * lin[1] + 1.118771 * lin[2];
         double s = fmax(fmax(fmax(rgb[0], rgb[1]), rgb[2]), 1e-6), scale = hable(s) / hable(20) / s;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 3; i++) {
             rgb[i] *= scale;
+            rgb[i] = rgb[i] <= 0 ? 0 : pow(rgb[i], 1.0 / 2.2);
+        }
     }
     if (adjust) {
         const double intensity[3] = {.299, .587, .114};
